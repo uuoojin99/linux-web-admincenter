@@ -1,0 +1,121 @@
+"""Linux Administration Center (LAC) - Flask 애플리케이션 팩토리.
+
+계층
+  Frontend  : lac/templates, lac/static (화면, 다국어 표시)
+  Backend   : lac/modules/<id>/__init__.py (라우트·요청 검증), service.py (업무 로직)
+  System    : lac/core/runner.py, collectors.py (명령 실행·정보 수집)
+  Security  : lac/core/auth.py, privilege.py, audit.py
+"""
+from __future__ import annotations
+
+import importlib
+from datetime import timedelta
+
+from flask import Flask, jsonify, render_template, request
+from werkzeug.exceptions import HTTPException
+
+import collectors
+from lac.core import auth, i18n, privilege, runner
+from lac.core.config import VERSION, secret_key
+from lac.modules.registry import BY_ID, MODULES
+
+
+def create_app(config: dict | None = None) -> Flask:
+    app = Flask(__name__)
+    app.config.update(
+        SECRET_KEY=secret_key(),
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Strict",
+        SESSION_COOKIE_NAME="lac_session",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+        JSON_AS_ASCII=False,  # Flask 2.0~2.2
+    )
+    if config:
+        app.config.update(config)
+    if hasattr(app, "json") and hasattr(app.json, "ensure_ascii"):  # Flask 2.3+
+        app.json.ensure_ascii = False
+
+    app.register_blueprint(i18n.bp)
+    app.register_blueprint(auth.bp)
+    app.before_request(auth.guard)
+
+    _register_modules(app)
+    _register_template_context(app)
+    _register_error_handlers(app)
+
+    @app.after_request
+    def security_headers(resp):
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "same-origin"
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
+        return resp
+
+    return app
+
+
+def _register_modules(app: Flask) -> None:
+    for m in MODULES:
+        if m.has_blueprint:
+            mod = importlib.import_module(f"lac.modules.{m.id}")
+            app.register_blueprint(mod.bp)
+        else:
+            app.add_url_rule(m.path, endpoint=f"planned_{m.id}",
+                             view_func=_placeholder_view(m.id), methods=["GET"])
+
+
+def _placeholder_view(module_id: str):
+    def view():
+        return render_template("modules/placeholder.html", active_module=module_id)
+    view.__name__ = f"planned_{module_id}"
+    return view
+
+
+def _register_template_context(app: Flask) -> None:
+    @app.context_processor
+    def inject():
+        lang = i18n.get_lang()
+        return {
+            "t": i18n.t,
+            "lang": lang,
+            "other_lang": "en" if lang == "ko" else "ko",
+            "catalog": i18n.CATALOGS[lang],
+            "csrf_token": auth.csrf_token,
+            "current_user": auth.current_user(),
+            "modules": MODULES,
+            "module_by_id": BY_ID,
+            "version": VERSION,
+        }
+
+
+def _register_error_handlers(app: Flask) -> None:
+    def respond(code: int, key: str, detail: str = ""):
+        msg = i18n.t(key)
+        if request.path.startswith("/api/"):
+            body = {"error": msg, "code": key}
+            if detail:
+                body["detail"] = detail
+            return jsonify(body), code
+        return render_template("error.html", status=code, message=msg, detail=detail), code
+
+    @app.errorhandler(HTTPException)
+    def http_error(exc: HTTPException):
+        key = f"error.{exc.code}" if exc.code in (400, 401, 403, 404, 405) else "error.500"
+        detail = exc.description if exc.code == 400 else ""
+        return respond(exc.code or 500, key, detail)
+
+    @app.errorhandler(runner.CommandError)
+    def cmd_error(exc: runner.CommandError):
+        return respond(500, exc.code, exc.detail)
+
+    @app.errorhandler(collectors.CommandError)
+    def legacy_cmd_error(exc: collectors.CommandError):
+        return respond(500, "cmd.failed", str(exc))
+
+    @app.errorhandler(privilege.PrivilegeError)
+    def priv_error(exc: privilege.PrivilegeError):
+        return respond(403, exc.code, exc.detail)

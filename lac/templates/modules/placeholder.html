@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+{% set m = module_by_id[active_module] %}
+<section class="card notice">
+  <h2>{{ t('placeholder.title') }}</h2>
+  <p>{{ t('placeholder.body', phase=m.phase) }}</p>
+  <h3>{{ t('placeholder.planned_features') }}</h3>
+  <ul>{% for line in t('module.' ~ m.id ~ '.features') %}<li>{{ line }}</li>{% endfor %}</ul>
+</section>
+{% endblock %}

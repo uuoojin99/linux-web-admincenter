@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>리눅스 관리 센터</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header>
+    <h1>리눅스 관리 센터</h1>
+    <span class="badge readonly">조회 전용</span>
+  </header>
+
+  <section id="system" class="card">
+    <h2>시스템 정보</h2>
+    <dl id="sysinfo"><dd>불러오는 중…</dd></dl>
+  </section>
+
+  <section class="card notice">
+    <h2>권한 제한 및 미구현 기능</h2>
+    <ul>
+      <li>웹서버는 <b>일반 사용자</b>로 실행되며 root 실행은 거부됩니다. sudo 를 사용하지 않습니다.</li>
+      <li>/etc/shadow 를 읽을 수 없으므로 <b>비밀번호 상태·만료일·계정 잠금 여부는 표시하지 않습니다</b>.</li>
+      <li><b>미구현:</b> 사용자/그룹 생성·수정·삭제, 비밀번호 변경, 그룹 멤버 변경, 로그인 기록(lastlog) 조회, 인증(로그인) 기능.</li>
+      <li>기본 바인딩은 127.0.0.1 이며 외부 인터페이스에 공개하지 않습니다.</li>
+    </ul>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="users" role="tab">사용자</button>
+    <button class="tab" data-tab="groups" role="tab">그룹</button>
+  </nav>
+
+  <section id="users" class="card panel">
+    <div class="toolbar">
+      <input id="user-filter" type="search" placeholder="이름·UID·그룹 검색">
+      <label><input id="only-regular" type="checkbox" checked> 일반 사용자만 (UID ≥ UID_MIN)</label>
+      <span id="user-count" class="muted"></span>
+    </div>
+    <table>
+      <thead><tr>
+        <th>사용자</th><th>UID</th><th>기본 그룹 (GID)</th><th>보조 그룹</th><th>홈</th><th>셸</th><th>구분</th>
+      </tr></thead>
+      <tbody id="user-rows"></tbody>
+    </table>
+    <p class="muted">행을 클릭하면 <code>id</code> 명령 결과를 조회합니다.</p>
+  </section>
+
+  <section id="groups" class="card panel hidden">
+    <div class="toolbar">
+      <input id="group-filter" type="search" placeholder="그룹명·GID·멤버 검색">
+      <span id="group-count" class="muted"></span>
+    </div>
+    <table>
+      <thead><tr>
+        <th>그룹</th><th>GID</th><th>기본 그룹으로 소속된 사용자</th><th>보조 그룹으로 소속된 사용자</th>
+      </tr></thead>
+      <tbody id="group-rows"></tbody>
+    </table>
+  </section>
+
+  <dialog id="detail">
+    <h2 id="detail-title"></h2>
+    <div id="detail-body"></div>
+    <form method="dialog"><button>닫기</button></form>
+  </dialog>
+
+  <p id="error" class="error hidden"></p>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

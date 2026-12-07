@@ -1,0 +1,17 @@
+{# 모듈 공통 헤더: 이름, 설명, 구현 상태, 구현 범위, 권한 제한 #}
+{% set m = module_by_id[active_module] %}
+<div class="module-head">
+  <h1>{{ m.name }}</h1>
+  <span class="badge {{ m.status }}">{{ t('status.' ~ m.status) }}</span>
+  {% if m.status == 'partial' %}<span class="badge readonly">{{ t('status.readonly') }}</span>{% endif %}
+</div>
+<p class="lead">{{ t('module.' ~ m.id ~ '.desc') }}</p>
+{% if m.status == 'partial' %}
+<section class="card notice">
+  <h2>{{ t('notice.title') }}</h2>
+  <h3>{{ t('notice.implemented') }}</h3>
+  <ul>{% for line in t('module.' ~ m.id ~ '.implemented') %}<li>{{ line }}</li>{% endfor %}</ul>
+  <h3>{{ t('notice.limits') }}</h3>
+  <ul>{% for line in t('module.' ~ m.id ~ '.limits') %}<li>{{ line }}</li>{% endfor %}</ul>
+</section>
+{% endif %}

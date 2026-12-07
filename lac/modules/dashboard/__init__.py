@@ -1,0 +1,28 @@
+"""Dashboard 모듈 - Phase 1: 시스템 정보 + 모듈 목록 (카드 디자인은 Phase 2)."""
+from flask import Blueprint, jsonify, render_template
+
+from lac.core import privilege
+from lac.core.auth import current_user
+from lac.core.config import VERSION
+from lac.core.i18n import get_lang
+
+from . import service
+
+bp = Blueprint("dashboard", __name__)
+
+
+@bp.get("/")
+def page():
+    return render_template("modules/dashboard.html", active_module="dashboard")
+
+
+# 기존 API (경로·응답 형식 유지)
+@bp.get("/api/system")
+def api_system():
+    return jsonify(service.system_info())
+
+
+@bp.get("/api/lac/status")
+def api_status():
+    return jsonify(version=VERSION, user=current_user(), lang=get_lang(),
+                   privilege=privilege.status())

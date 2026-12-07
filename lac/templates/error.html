@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ status }} · {{ t('app.name') }}{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>{{ status }}</h1>
+  <p class="error">{{ message }}</p>
+  {% if detail and detail != message %}<pre>{{ detail }}</pre>{% endif %}
+  <p><a class="btn" href="/">{{ t('error.back_home') }}</a></p>
+</section>
+{% endblock %}

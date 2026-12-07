@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <h2>{{ t('system.title') }}</h2>
+  <dl id="sysinfo" class="kv"><dd>{{ t('common.loading') }}</dd></dl>
+</section>
+
+<section class="card">
+  <h2>{{ t('privilege.title') }}</h2>
+  <dl id="privinfo" class="kv"><dd>{{ t('common.loading') }}</dd></dl>
+  <p class="muted">{{ t('privilege.note') }}</p>
+</section>
+
+<section class="card">
+  <h2>{{ t('dashboard.modules') }}</h2>
+  <div class="module-list">
+    {% for m in modules %}
+    <a class="module-tile" href="{{ m.path }}">
+      <span class="tile-name">{{ m.name }}</span>
+      <span class="tile-desc">{{ t('module.' ~ m.id ~ '.desc') }}</span>
+      <span class="badge {{ m.status }}">{{ t('status.' ~ m.status) }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>{% endblock %}

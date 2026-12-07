@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{% block title %}{% if active_module %}{{ module_by_id[active_module].name }} · {% endif %}{{ t('app.name') }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <header class="topbar">
+    <a class="brand" href="/">
+      <span class="logo" aria-hidden="true">LAC</span>
+      <span class="brand-text"><b>{{ t('app.name') }}</b><small>{{ t('app.tagline') }}</small></span>
+    </a>
+    <div class="top-actions">
+      <a class="btn lang-toggle" href="{{ url_for('i18n.set_lang', code=other_lang, next=request.full_path.rstrip('?')) }}"
+         title="{{ t('lang.switch_title') }}">{{ t('lang.switch') }}</a>
+      {% if current_user %}
+      <span class="user-name" title="{{ t('auth.signed_in_as') }}">{{ current_user }}</span>
+      <form method="post" action="{{ url_for('auth.logout') }}" class="inline">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn" type="submit">{{ t('auth.logout') }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+
+  <div class="layout{% if not current_user %} no-nav{% endif %}">
+    {% if current_user %}
+    <nav class="sidebar" aria-label="{{ t('nav.label') }}">
+      {% for m in modules %}
+      <a href="{{ m.path }}" class="nav-item{% if m.id == active_module %} active{% endif %}">
+        <span>{{ m.name }}</span>
+        {% if m.status == 'planned' %}<span class="pill planned">{{ t('status.planned_short') }}</span>{% endif %}
+      </a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    <main>
+      {% block content %}{% endblock %}
+      <p id="error" class="error hidden" role="alert"></p>
+    </main>
+  </div>
+
+  <footer class="footer muted">{{ t('app.name') }} · v{{ version }}</footer>
+
+  <script type="application/json" id="i18n-data">{{ catalog|tojson }}</script>
+  <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar">
+    <input id="user-filter" type="search" placeholder="{{ t('users.filter_placeholder') }}" aria-label="{{ t('users.filter_placeholder') }}">
+    <label><input id="only-regular" type="checkbox" checked> {{ t('users.only_regular') }}</label>
+    <span id="user-count" class="muted"></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th>{{ t('users.col.name') }}</th><th>UID</th><th>{{ t('users.col.primary') }}</th>
+        <th>{{ t('users.col.supplementary') }}</th><th>{{ t('users.col.home') }}</th>
+        <th>{{ t('users.col.shell') }}</th><th>{{ t('users.col.type') }}</th>
+      </tr></thead>
+      <tbody id="user-rows"></tbody>
+    </table>
+  </div>
+  <p class="muted">{{ t('users.click_hint') }}</p>
+</section>
+
+<dialog id="detail">
+  <h2 id="detail-title"></h2>
+  <div id="detail-body"></div>
+  <form method="dialog"><button class="btn">{{ t('common.close') }}</button></form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/users.js') }}"></script>{% endblock %}
