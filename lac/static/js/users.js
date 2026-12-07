@@ -22,8 +22,8 @@
         el("td", {}, u.supplementary_groups.length
           ? u.supplementary_groups.map((g) => chip(`${g.name} (${g.gid})`, "supp"))
           : el("span", { class: "muted" }, "-")),
-        el("td", {}, u.home),
-        el("td", {}, u.shell, u.login_shell ? null : el("div", { class: "muted" }, t("users.nologin"))),
+        el("td", { class: "nowrap" }, u.home),
+        el("td", { class: "nowrap" }, u.shell, u.login_shell ? null : el("div", { class: "muted" }, t("users.nologin"))),
         el("td", {}, t(u.type === "regular" ? "users.type.regular" : "users.type.system")));
       const open = () => showUser(u.name).catch(showError);
       tr.addEventListener("click", open);

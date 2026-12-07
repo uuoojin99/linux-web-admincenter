@@ -57,5 +57,49 @@ window.LAC = (() => {
     p.classList.remove("hidden");
   }
 
-  return { t, el, chip, getJSON, send, showError };
+  // ------------------------------------------------------------ 숫자 포맷 (IEC 단위)
+  const UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  const fmt = {
+    bytes(n) {
+      if (n == null) return "-";
+      let i = 0, v = n;
+      while (v >= 1024 && i < UNITS.length - 1) { v /= 1024; i++; }
+      return `${v.toFixed(v < 10 && i ? 1 : 0)} ${UNITS[i]}`;
+    },
+    rate(n) { return `${fmt.bytes(n)}/s`; },
+    pct(p) { return p == null ? "-" : `${Number(p).toFixed(1)}%`; },
+    duration(sec) {
+      const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+      return d ? t("time.dhm", { d, h, m }) : h ? t("time.hm", { h, m }) : t("time.m", { m });
+    },
+  };
+
+  // ------------------------------------------------------------ 사용자 설정 (브라우저 저장)
+  const REFRESH_CHOICES = [0, 5, 10, 30, 60];
+  const settings = {
+    refreshSeconds() {
+      const v = Number(localStorage.getItem("lac.refresh") ?? 10);
+      return REFRESH_CHOICES.includes(v) ? v : 10;
+    },
+    setRefreshSeconds(v) {
+      localStorage.setItem("lac.refresh", String(v));
+      document.dispatchEvent(new CustomEvent("lac:settings"));
+    },
+  };
+
+  // ------------------------------------------------------------ 상단 사용자·설정 메뉴
+  function initUserMenu() {
+    const menu = document.getElementById("user-menu");
+    if (!menu) return;
+    const sel = document.getElementById("setting-refresh");
+    if (sel) {
+      sel.value = String(settings.refreshSeconds());
+      sel.addEventListener("change", () => settings.setRefreshSeconds(Number(sel.value)));
+    }
+    document.addEventListener("click", (e) => { if (!menu.contains(e.target)) menu.open = false; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.open = false; });
+  }
+  initUserMenu();
+
+  return { t, el, chip, getJSON, send, showError, fmt, settings };
 })();

@@ -1,4 +1,4 @@
-"""Dashboard 모듈 - Phase 1: 시스템 정보 + 모듈 목록 (카드 디자인은 Phase 2)."""
+"""Dashboard 모듈 - 시스템 지표, 시스템 정보, 주요 서비스, 18개 모듈 카드 (조회 전용)."""
 from flask import Blueprint, jsonify, render_template
 
 from lac.core import privilege
@@ -20,6 +20,11 @@ def page():
 @bp.get("/api/system")
 def api_system():
     return jsonify(service.system_info())
+
+
+@bp.get("/api/dashboard/metrics")
+def api_metrics():
+    return jsonify(service.metrics())
 
 
 @bp.get("/api/lac/status")

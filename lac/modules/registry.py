@@ -30,7 +30,7 @@ class Module:
 
 
 MODULES: tuple[Module, ...] = (
-    Module("dashboard", "Dashboard", "gauge", 2, "partial", True),
+    Module("dashboard", "Dashboard", "gauge", 2, "done", True),
     Module("users", "Users", "user", 3, "partial", True),
     Module("groups", "Groups", "users", 3, "partial", True),
     Module("permissions", "Permissions", "lock", 3),

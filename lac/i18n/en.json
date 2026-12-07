@@ -4,7 +4,6 @@
   "lang.switch": "한국어",
   "lang.switch_title": "한국어로 전환",
   "nav.label": "Management modules",
-
   "auth.title": "Sign in",
   "auth.username": "Admin name",
   "auth.password": "Password",
@@ -16,23 +15,68 @@
   "auth.no_admin": "No administrator account exists. Create one first by running the command below in a terminal on the server.",
   "auth.invalid_username": "Admin names must start with a lowercase letter and use only lowercase letters, digits, _ or - (max 32).",
   "auth.password_too_short": "Passwords must be at least 10 characters.",
-
   "status.partial": "Partial",
   "status.planned": "Planned",
   "status.planned_short": "Soon",
   "status.done": "Complete",
   "status.readonly": "Read-only",
-
   "notice.title": "Scope and permission limits",
   "notice.implemented": "Implemented",
   "notice.limits": "Not implemented and limitations",
-
   "placeholder.title": "This module is not implemented yet",
   "placeholder.body": "This module is scheduled for Phase {phase} of the development plan. It does not perform any system operation yet.",
   "placeholder.planned_features": "Planned features",
-
   "dashboard.modules": "Management modules",
-
+  "dashboard.description": "Check CPU, memory, disk, network and key services, and jump to any of the 18 management modules.",
+  "dashboard.status": "System status",
+  "dashboard.cpu": "CPU usage",
+  "dashboard.memory": "Memory usage",
+  "dashboard.disk_root": "Disk usage (/)",
+  "dashboard.uptime": "Uptime",
+  "dashboard.threshold_note": "Usage of 75% or more is marked Warning and 90% or more Critical. Memory is based on MemAvailable; disk is calculated the same way as df.",
+  "dashboard.network": "Network traffic",
+  "dashboard.iface": "Interface",
+  "dashboard.rx_rate": "Receive rate",
+  "dashboard.tx_rate": "Send rate",
+  "dashboard.rx_total": "Total received",
+  "dashboard.tx_total": "Total sent",
+  "dashboard.disks": "Filesystems",
+  "dashboard.mount": "Mount point",
+  "dashboard.fstype": "Type",
+  "dashboard.used": "Used",
+  "dashboard.size": "Size",
+  "dashboard.usage": "Usage",
+  "dashboard.services": "Key services",
+  "dashboard.services_note": "Read with systemctl show. Starting and stopping services comes with the Services module (Phase 3).",
+  "dashboard.refresh_now": "Refresh now",
+  "dashboard.load": "Load average {l1} / {l5} / {l15} · {cpus} CPUs",
+  "dashboard.used_of": "{used} / {total}",
+  "dashboard.swap": "swap {used} / {total}",
+  "dashboard.boot_at": "Booted {time}",
+  "dashboard.updated": "Updated {time} · {every}",
+  "dashboard.every": "auto-refresh every {s}s",
+  "dashboard.auto_off": "auto-refresh off",
+  "level.good": "Normal",
+  "level.warning": "Warning",
+  "level.critical": "Critical",
+  "level.unknown": "Unknown",
+  "svc.not_installed": "Not installed",
+  "svc.running": "Running",
+  "svc.exited": "Applied (one-shot)",
+  "svc.active": "Active ({sub})",
+  "svc.failed": "Failed",
+  "svc.inactive": "Stopped ({state})",
+  "svc.boot": "at boot: {state}",
+  "time.dhm": "{d}d {h}h {m}m",
+  "time.hm": "{h}h {m}m",
+  "time.m": "{m}m",
+  "menu.label": "User and settings menu",
+  "menu.settings": "Settings",
+  "menu.language": "Language",
+  "menu.refresh": "Dashboard auto-refresh",
+  "menu.refresh_n": "{s} seconds",
+  "menu.refresh_off": "Off",
+  "menu.settings_note": "Refresh settings are saved in this browser only.",
   "system.title": "System information",
   "system.host": "Host",
   "system.os": "OS",
@@ -43,7 +87,6 @@
   "system.root_danger": "root - dangerous",
   "system.normal_user": "regular user",
   "system.primary_prefix": "primary: {name}",
-
   "privilege.title": "Privileged execution path",
   "privilege.note": "Operations that need root run only through a single helper allowed by sudo. Installing the helper and the sudoers entry happens in Phase 3, after administrator approval.",
   "privilege.state": "State",
@@ -53,14 +96,12 @@
   "privilege.installed": "Helper installed",
   "privilege.secure": "Root-owned, write-protected",
   "privilege.sudo_allowed": "Allowed by sudo",
-
   "common.loading": "Loading…",
   "common.error": "Error: {msg}",
   "common.close": "Close",
   "common.none": "None",
   "common.yes": "Yes",
   "common.no": "No",
-
   "users.filter_placeholder": "Search name, UID or group",
   "users.only_regular": "Regular users only (UID ≥ UID_MIN)",
   "users.count": "{shown} of {total} users",
@@ -79,13 +120,11 @@
   "users.detail.supplementary": "Supplementary groups",
   "users.shadow_note": "Password status and expiry are not shown because /etc/shadow is not readable.",
   "users.not_found": "No such user.",
-
   "groups.filter_placeholder": "Search group, GID or member",
   "groups.count": "{shown} of {total} groups",
   "groups.col.name": "Group",
   "groups.col.primary_members": "Members by primary group",
   "groups.col.supplementary_members": "Members by supplementary group",
-
   "error.400": "Bad request.",
   "error.401": "Sign-in required.",
   "error.403": "You are not allowed to perform this operation.",
@@ -94,7 +133,6 @@
   "error.500": "An internal server error occurred.",
   "error.csrf": "The security token is missing or expired. Reload the page and try again.",
   "error.back_home": "Back to dashboard",
-
   "cmd.not_allowed": "This command is not allowed.",
   "cmd.not_found": "Command not found.",
   "cmd.invalid_arg": "Invalid command argument.",
@@ -102,50 +140,174 @@
   "cmd.timeout": "The command timed out.",
   "priv.unknown_action": "Unregistered privileged operation.",
   "priv.unavailable": "The privileged execution path is not configured, so this operation cannot run.",
-
   "module.dashboard.desc": "See system status and key information at a glance",
-  "module.dashboard.features": ["CPU, memory and disk usage", "System uptime", "Network traffic", "Key system information", "Key service status"],
-  "module.dashboard.implemented": ["Host, OS, kernel, Python and IP addresses", "Web server account and groups", "Privileged execution path status", "List of the 18 modules with their status"],
-  "module.dashboard.limits": ["Not implemented: CPU/memory/disk usage, uptime, network traffic, service status (Phase 2)", "Card-style dashboard design arrives in Phase 2"],
-
+  "module.dashboard.features": [
+    "CPU, memory and disk usage",
+    "System uptime",
+    "Network traffic",
+    "Key system information",
+    "Key service status"
+  ],
   "module.users.desc": "View and manage user accounts",
-  "module.users.features": ["List users", "Create and delete users", "Edit user details", "Change passwords", "Enable and disable accounts", "Check UID and GID"],
-  "module.users.implemented": ["User list from getent passwd, search, regular/system distinction", "Primary and supplementary groups shown separately", "User details from the id command"],
-  "module.users.limits": ["Not implemented: create/delete/edit users, change passwords, enable/disable accounts (Phase 3, needs root)", "Password status, expiry and lock state are not shown because /etc/shadow is not readable"],
-
+  "module.users.features": [
+    "List users",
+    "Create and delete users",
+    "Edit user details",
+    "Change passwords",
+    "Enable and disable accounts",
+    "Check UID and GID"
+  ],
+  "module.users.implemented": [
+    "User list from getent passwd, search, regular/system distinction",
+    "Primary and supplementary groups shown separately",
+    "User details from the id command"
+  ],
+  "module.users.limits": [
+    "Not implemented: create/delete/edit users, change passwords, enable/disable accounts (Phase 3, needs root)",
+    "Password status, expiry and lock state are not shown because /etc/shadow is not readable"
+  ],
   "module.groups.desc": "View and manage groups and their members",
-  "module.groups.features": ["List groups", "Create and delete groups", "Edit groups", "Add and remove members", "View group members"],
-  "module.groups.implemented": ["Group list from getent group, search", "Members by primary group (passwd GID) and by supplementary group (group members) shown separately"],
-  "module.groups.limits": ["Not implemented: create/delete/edit groups, add/remove members (Phase 3, needs root)"],
-
+  "module.groups.features": [
+    "List groups",
+    "Create and delete groups",
+    "Edit groups",
+    "Add and remove members",
+    "View group members"
+  ],
+  "module.groups.implemented": [
+    "Group list from getent group, search",
+    "Members by primary group (passwd GID) and by supplementary group (group members) shown separately"
+  ],
+  "module.groups.limits": [
+    "Not implemented: create/delete/edit groups, add/remove members (Phase 3, needs root)"
+  ],
   "module.permissions.desc": "Manage file and directory permissions, owners and ACLs",
-  "module.permissions.features": ["View file and directory permissions", "Change mode with chmod", "Change owner with chown", "Change group with chgrp", "View and manage ACLs"],
+  "module.permissions.features": [
+    "View file and directory permissions",
+    "Change mode with chmod",
+    "Change owner with chown",
+    "Change group with chgrp",
+    "View and manage ACLs"
+  ],
   "module.network.desc": "Manage interfaces, addresses, routes and DNS",
-  "module.network.features": ["List network interfaces", "View IP addresses and subnets", "View default gateway", "View DNS settings", "View routing table", "Bring interfaces up and down", "Change IP and DNS settings"],
+  "module.network.features": [
+    "List network interfaces",
+    "View IP addresses and subnets",
+    "View default gateway",
+    "View DNS settings",
+    "View routing table",
+    "Bring interfaces up and down",
+    "Change IP and DNS settings"
+  ],
   "module.firewall.desc": "Manage UFW firewall status and rules",
-  "module.firewall.features": ["View firewall status", "List UFW rules", "Add and delete rules", "Allow and deny ports", "Enable and disable the firewall"],
+  "module.firewall.features": [
+    "View firewall status",
+    "List UFW rules",
+    "Add and delete rules",
+    "Allow and deny ports",
+    "Enable and disable the firewall"
+  ],
   "module.processes.desc": "Manage running processes and listening ports",
-  "module.processes.features": ["List running processes", "View PID and process details", "View CPU and memory usage", "Terminate processes", "List listening ports", "View network connections per process"],
+  "module.processes.features": [
+    "List running processes",
+    "View PID and process details",
+    "View CPU and memory usage",
+    "Terminate processes",
+    "List listening ports",
+    "View network connections per process"
+  ],
   "module.services.desc": "View and control systemd services",
-  "module.services.features": ["List systemd services", "Check service status", "Start and stop services", "Restart services", "Enable at boot", "View service logs"],
+  "module.services.features": [
+    "List systemd services",
+    "Check service status",
+    "Start and stop services",
+    "Restart services",
+    "Enable at boot",
+    "View service logs"
+  ],
   "module.logs.desc": "View system, auth, kernel and service logs",
-  "module.logs.features": ["System logs", "Authentication logs", "Kernel logs", "Per-service logs", "Search and filter", "Live log monitoring"],
+  "module.logs.features": [
+    "System logs",
+    "Authentication logs",
+    "Kernel logs",
+    "Per-service logs",
+    "Search and filter",
+    "Live log monitoring"
+  ],
   "module.packages.desc": "Browse, install, remove and update APT packages",
-  "module.packages.features": ["List installed packages", "Search packages", "Install and remove packages", "Update packages", "Check package versions", "View APT repositories"],
+  "module.packages.features": [
+    "List installed packages",
+    "Search packages",
+    "Install and remove packages",
+    "Update packages",
+    "Check package versions",
+    "View APT repositories"
+  ],
   "module.scheduler.desc": "Manage cron scheduled jobs",
-  "module.scheduler.features": ["List cron jobs", "Add and delete cron jobs", "Manage jobs per user", "Set schedules", "View job history"],
+  "module.scheduler.features": [
+    "List cron jobs",
+    "Add and delete cron jobs",
+    "Manage jobs per user",
+    "Set schedules",
+    "View job history"
+  ],
   "module.storage.desc": "Manage disks, partitions, filesystems and mounts",
-  "module.storage.features": ["List disks and partitions", "View filesystem details", "View mounts", "Mount and unmount", "Check disk usage", "View UUIDs and filesystem types"],
+  "module.storage.features": [
+    "List disks and partitions",
+    "View filesystem details",
+    "View mounts",
+    "Mount and unmount",
+    "Check disk usage",
+    "View UUIDs and filesystem types"
+  ],
   "module.encryption.desc": "View and manage LUKS encrypted volumes",
-  "module.encryption.features": ["List LUKS encrypted disks", "Check encryption status", "View encrypted volume details", "Manage encryption and decryption", "Note: cryptsetup is not installed (installing needs approval)"],
+  "module.encryption.features": [
+    "List LUKS encrypted disks",
+    "Check encryption status",
+    "View encrypted volume details",
+    "Manage encryption and decryption",
+    "Note: cryptsetup is not installed (installing needs approval)"
+  ],
   "module.compression.desc": "Compress and extract files and directories",
-  "module.compression.features": ["Compress files and directories", "Extract archives", "ZIP and TAR", "GZIP and BZIP2", "List archive contents"],
+  "module.compression.features": [
+    "Compress files and directories",
+    "Extract archives",
+    "ZIP and TAR",
+    "GZIP and BZIP2",
+    "List archive contents"
+  ],
   "module.backup.desc": "Manage file backups and restores",
-  "module.backup.features": ["Back up files and directories", "Set backup destinations", "Schedule backups", "View backup history", "Restore from backups", "Check backup status"],
+  "module.backup.features": [
+    "Back up files and directories",
+    "Set backup destinations",
+    "Schedule backups",
+    "View backup history",
+    "Restore from backups",
+    "Check backup status"
+  ],
   "module.integrity.desc": "Verify file integrity and changes with hashes",
-  "module.integrity.features": ["Compute file hashes", "MD5 and SHA family", "Compare file integrity", "Detect file changes", "Keep integrity check history"],
+  "module.integrity.features": [
+    "Compute file hashes",
+    "MD5 and SHA family",
+    "Compare file integrity",
+    "Detect file changes",
+    "Keep integrity check history"
+  ],
   "module.commands.desc": "Learn Linux commands with usage and examples",
-  "module.commands.features": ["Search Linux commands", "Usage guides", "Option explanations", "Example commands", "Browse by category"],
+  "module.commands.features": [
+    "Search Linux commands",
+    "Usage guides",
+    "Option explanations",
+    "Example commands",
+    "Browse by category"
+  ],
   "module.audit.desc": "View administrative activity and audit logs",
-  "module.audit.features": ["View administrator activity", "Record time and user", "Record command and operation type", "Record success or failure", "Search and filter", "Note: sign-in and sign-out are already recorded (viewer in Phase 6)"]
+  "module.audit.features": [
+    "View administrator activity",
+    "Record time and user",
+    "Record command and operation type",
+    "Record success or failure",
+    "Search and filter",
+    "Note: sign-in and sign-out are already recorded (viewer in Phase 6)"
+  ]
 }

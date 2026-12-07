@@ -8,7 +8,7 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 | Phase | 내용 | 상태 |
 |---|---|---|
 | 1 | 기반 구조: 모듈 구조, 다국어, 인증, 명령 실행 계층, 권한 설계, 감사 로그 | **완료** |
-| 2 | 대시보드 디자인(카드형), 시스템 지표 | 예정 |
+| 2 | 카드형 대시보드, 시스템 지표, 주요 서비스, 사용자·설정 메뉴 | **완료** |
 | 3 | Users·Groups 변경 기능, Permissions, Network, Processes, Services, Logs | 예정 |
 | 4~8 | Firewall … TUI, 통합 테스트 | 예정 |
 
@@ -16,7 +16,7 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 
 | 모듈 | 상태 | 비고 |
 |---|---|---|
-| Dashboard | 일부 구현 | 시스템 정보, 권한 경로 상태, 모듈 목록. 사용률 지표·카드 디자인은 Phase 2 |
+| Dashboard | **구현 완료** (조회 전용) | CPU·메모리·디스크 사용률, 가동 시간, 네트워크 송수신, 시스템 정보, 주요 서비스 상태, 18개 모듈 카드(3열), 자동 새로고침 |
 | Users | 일부 구현 (조회 전용) | 생성·삭제·수정·비밀번호·활성화는 Phase 3 |
 | Groups | 일부 구현 (조회 전용) | 생성·삭제·구성원 변경은 Phase 3 |
 | 나머지 15개 | **미구현** | "준비 중" 페이지만 있음. 예정 기능과 Phase가 표시되며 시스템 작업은 하지 않음 |
@@ -30,7 +30,7 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 | Python | 3.10.12 |
 | IP | lo 127.0.0.1, ens33 192.168.111.100/24 |
 | 실행 계정 | guru (uid=1000, 일반 사용자) |
-| 라이브러리 | Flask 2.0.1, Jinja2 3.0.3, Werkzeug 2.0.2 (모두 apt). Phase 1에서는 추가 설치 없음 |
+| 라이브러리 | Flask 2.0.1, Jinja2 3.0.3, Werkzeug 2.0.2 (모두 apt). Phase 1·2 에서 추가 설치 없음 (지표는 /proc 직접 읽기) |
 | 미설치 도구 | cryptsetup (Encryption 모듈에 필요, 설치 시 승인 필요) |
 
 ## 구조
@@ -50,13 +50,14 @@ lac/
     config.py              데이터 디렉터리(~/.config/lac, 0700) 와 비밀키
   modules/
     registry.py            18개 모듈 정의 (이름, 아이콘 키, Phase, 상태)
-    dashboard/ users/ groups/
+    dashboard/ users/ groups/     (dashboard/service.py: /proc·statvfs·systemctl show 지표 수집)
       __init__.py          화면 + API 라우트 (Blueprint)
       service.py           업무 로직 (웹과 TUI 가 공통 사용)
   i18n/ko.json, en.json    번역 카탈로그 (키 동기화는 테스트로 검사)
   templates/               base.html(공통 헤더·메뉴·언어 전환), 모듈 화면, 로그인, 오류
-  static/css, static/js    common.js(번역·CSRF·안전한 DOM 생성) + 모듈별 JS
-tests/                     test_collectors.py(기존 7개), test_app.py(통합 32개)
+  static/css, static/js    common.js(번역·CSRF·안전한 DOM 생성·숫자 포맷·설정 저장) + 모듈별 JS
+  static/icons.svg         모듈·메뉴 아이콘 세트 (id = i-<registry.icon>)
+tests/                     test_collectors.py(7), test_app.py(32), test_dashboard.py(15)
 legacy/                    Phase 1 이전 단일 페이지 화면 (현재 사용 안 함, 참고용)
 ```
 
@@ -65,6 +66,21 @@ legacy/                    Phase 1 이전 단일 페이지 화면 (현재 사용
 2. `registry.py`에서 해당 모듈의 `has_blueprint=True`와 `status`를 바꿉니다.
 3. `lac/i18n/ko.json`과 `en.json`에 `module.<id>.*` 키를 추가합니다.
 4. 시스템 명령은 `lac/core/runner.py`의 `ALLOWED_COMMANDS`에 등록한 것만 실행할 수 있습니다.
+
+## 대시보드 지표 (Phase 2)
+
+| 항목 | 출처 | 계산 |
+|---|---|---|
+| CPU 사용률 | `/proc/stat` | 0.5초 간격 두 번 샘플링, (전체 − idle − iowait) / 전체 |
+| 메모리 | `/proc/meminfo` | (MemTotal − MemAvailable) / MemTotal, 스왑 별도 표시 |
+| 디스크 | `/proc/mounts` + `statvfs` | 실제 파일시스템(ext4·xfs·btrfs·vfat 등)만, `df`와 같은 used/(used+avail) |
+| 가동 시간·부하 | `/proc/uptime`, `/proc/loadavg` | 부팅 시각 = 현재 − uptime |
+| 네트워크 | `/proc/net/dev` | 누적 바이트, 샘플 구간의 초당 속도 (lo 제외) |
+| 주요 서비스 | `systemctl show` | ssh, cron, ufw, systemd-resolved, NetworkManager, systemd-timesyncd, rsyslog, apparmor (`KEY_SERVICES`에서 변경) |
+
+- 사용률 75% 이상은 **주의**, 90% 이상은 **위험**으로 표시합니다. 색만으로 구분하지 않도록 기호(●▲■)와 글자를 함께 씁니다.
+- API는 `GET /api/dashboard/metrics`입니다(로그인 필요).
+- 자동 새로고침 주기는 상단 사용자 메뉴의 "설정"에서 5·10·30·60초 또는 끄기로 고릅니다. 탭이 보이지 않을 때는 갱신하지 않습니다.
 
 ## 보안 설계
 
@@ -94,7 +110,7 @@ python3 app.py                          # http://127.0.0.1:5000 → 로그인
 ## 검증
 
 ```bash
-# 1) 자동 테스트 39개 (실제 getent/id 데이터 대조, 인증, CSRF, 다국어, 명령 실행 계층)
+# 1) 자동 테스트 54개 (실제 getent/id·/proc·df·systemctl 대조, 인증, CSRF, 다국어, CSP, 명령 실행 계층)
 python3 -m unittest discover -s tests -v
 
 # 2) 실행 중인 서버 확인 (로그인 필요)
@@ -113,7 +129,8 @@ python3 -m lac.cli audit -n 5                                   # 로그인 기�
 | 사용자·그룹 생성/수정/삭제, 비밀번호 변경 | **미구현** | Phase 3. root 권한 경로(helper + sudoers) 승인 필요 |
 | 비밀번호 상태·만료·잠금 여부 표시 | **표시 안 함** | `/etc/shadow`는 일반 사용자가 읽을 수 없음 (Phase 3 helper로 검토) |
 | 15개 모듈 (Permissions ~ Audit 조회 화면) | **미구현** | 준비 중 페이지만 있음 |
-| 대시보드 사용률 지표·카드 디자인 | **미구현** | Phase 2 |
+| 대시보드 지표 이력(그래프) | **미구현** | 현재 값만 표시. 이력 저장은 요청서 범위 밖 |
+| 대시보드 설정 | 브라우저에만 저장 | 자동 새로고침 주기는 localStorage 에 저장 (서버·다른 브라우저와 공유 안 됨) |
 | TUI | **미구현** | Phase 7. 서비스 계층(`service.py`)을 공통으로 쓰도록 구조만 준비됨 |
 | HTTPS / 운영 서버 | **미구현** | Flask 개발 서버 사용 중. 그래서 127.0.0.1에만 바인딩 |
 | 관리자 계정 웹 관리 | **미구현** | 보안상 CLI 전용 |

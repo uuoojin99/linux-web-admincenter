@@ -1,25 +1,97 @@
 {% extends "base.html" %}
 {% block content %}
-{% include "_module_header.html" %}
-
-<section class="card">
-  <h2>{{ t('system.title') }}</h2>
-  <dl id="sysinfo" class="kv"><dd>{{ t('common.loading') }}</dd></dl>
+{% set icons = url_for('static', filename='icons.svg') %}
+<section class="hero">
+  <div>
+    <h1>{{ t('app.name') }}</h1>
+    <p class="lead">{{ t('dashboard.description') }}</p>
+  </div>
+  <div class="hero-meta">
+    <span class="badge readonly">{{ t('status.readonly') }}</span>
+    <span class="muted" id="updated-at" aria-live="polite"></span>
+    <button class="btn" id="refresh-now" type="button">{{ t('dashboard.refresh_now') }}</button>
+  </div>
 </section>
 
-<section class="card">
-  <h2>{{ t('privilege.title') }}</h2>
-  <dl id="privinfo" class="kv"><dd>{{ t('common.loading') }}</dd></dl>
-  <p class="muted">{{ t('privilege.note') }}</p>
+<section aria-labelledby="h-status">
+  <h2 id="h-status" class="section-title">{{ t('dashboard.status') }}</h2>
+  <div class="stat-grid">
+    <article class="stat" id="stat-cpu">
+      <span class="stat-label">{{ t('dashboard.cpu') }}</span>
+      <span class="stat-value">–</span>
+      <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="{{ t('dashboard.cpu') }}"><span></span></div>
+      <span class="stat-sub muted"></span>
+    </article>
+    <article class="stat" id="stat-mem">
+      <span class="stat-label">{{ t('dashboard.memory') }}</span>
+      <span class="stat-value">–</span>
+      <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="{{ t('dashboard.memory') }}"><span></span></div>
+      <span class="stat-sub muted"></span>
+    </article>
+    <article class="stat" id="stat-disk">
+      <span class="stat-label">{{ t('dashboard.disk_root') }}</span>
+      <span class="stat-value">–</span>
+      <div class="meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="{{ t('dashboard.disk_root') }}"><span></span></div>
+      <span class="stat-sub muted"></span>
+    </article>
+    <article class="stat" id="stat-uptime">
+      <span class="stat-label">{{ t('dashboard.uptime') }}</span>
+      <span class="stat-value">–</span>
+      <span class="stat-sub muted"></span>
+    </article>
+  </div>
+  <p class="muted small">{{ t('dashboard.threshold_note') }}</p>
 </section>
 
-<section class="card">
-  <h2>{{ t('dashboard.modules') }}</h2>
-  <div class="module-list">
+<div class="panel-grid">
+  <section class="card">
+    <h2>{{ t('dashboard.network') }}</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>{{ t('dashboard.iface') }}</th><th class="num">{{ t('dashboard.rx_rate') }}</th>
+          <th class="num">{{ t('dashboard.tx_rate') }}</th><th class="num">{{ t('dashboard.rx_total') }}</th>
+          <th class="num">{{ t('dashboard.tx_total') }}</th></tr></thead>
+        <tbody id="net-rows"><tr><td colspan="5" class="muted">{{ t('common.loading') }}</td></tr></tbody>
+      </table>
+    </div>
+    <h3>{{ t('dashboard.disks') }}</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>{{ t('dashboard.mount') }}</th><th>{{ t('dashboard.fstype') }}</th>
+          <th class="num">{{ t('dashboard.used') }}</th><th class="num">{{ t('dashboard.size') }}</th><th>{{ t('dashboard.usage') }}</th></tr></thead>
+        <tbody id="disk-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>{{ t('dashboard.services') }}</h2>
+    <ul class="svc-list" id="svc-list"><li class="muted">{{ t('common.loading') }}</li></ul>
+    <p class="muted small">{{ t('dashboard.services_note') }}</p>
+  </section>
+
+  <section class="card">
+    <h2>{{ t('system.title') }}</h2>
+    <dl id="sysinfo" class="kv"><dd>{{ t('common.loading') }}</dd></dl>
+  </section>
+
+  <section class="card">
+    <h2>{{ t('privilege.title') }}</h2>
+    <dl id="privinfo" class="kv"><dd>{{ t('common.loading') }}</dd></dl>
+    <p class="muted small">{{ t('privilege.note') }}</p>
+  </section>
+</div>
+
+<section aria-labelledby="h-modules">
+  <h2 id="h-modules" class="section-title">{{ t('dashboard.modules') }}</h2>
+  <div class="card-grid">
     {% for m in modules %}
-    <a class="module-tile" href="{{ m.path }}">
-      <span class="tile-name">{{ m.name }}</span>
-      <span class="tile-desc">{{ t('module.' ~ m.id ~ '.desc') }}</span>
+    <a class="module-card" href="{{ m.path }}">
+      <span class="module-icon" aria-hidden="true"><svg><use href="{{ icons }}#i-{{ m.icon }}"></use></svg></span>
+      <span class="module-text">
+        <span class="module-name">{{ m.name }}</span>
+        <span class="module-desc">{{ t('module.' ~ m.id ~ '.desc') }}</span>
+      </span>
       <span class="badge {{ m.status }}">{{ t('status.' ~ m.status) }}</span>
     </a>
     {% endfor %}

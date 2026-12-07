@@ -20,6 +20,7 @@ ALLOWED_COMMANDS: dict[str, tuple[str, ...]] = {
     "id": ("/usr/bin/id",),
     "ip": ("/usr/sbin/ip", "/usr/bin/ip", "/sbin/ip"),
     "sudo": ("/usr/bin/sudo",),
+    "systemctl": ("/usr/bin/systemctl", "/bin/systemctl"),  # Dashboard: show (조회)
 }
 
 MAX_ARGS = 64

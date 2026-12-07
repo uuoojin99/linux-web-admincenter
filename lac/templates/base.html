@@ -15,13 +15,48 @@
     </a>
     <div class="top-actions">
       <a class="btn lang-toggle" href="{{ url_for('i18n.set_lang', code=other_lang, next=request.full_path.rstrip('?')) }}"
-         title="{{ t('lang.switch_title') }}">{{ t('lang.switch') }}</a>
+         title="{{ t('lang.switch_title') }}" lang="{{ other_lang }}">
+        <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-globe"></use></svg>
+        {{ t('lang.switch') }}</a>
       {% if current_user %}
-      <span class="user-name" title="{{ t('auth.signed_in_as') }}">{{ current_user }}</span>
-      <form method="post" action="{{ url_for('auth.logout') }}" class="inline">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn" type="submit">{{ t('auth.logout') }}</button>
-      </form>
+      <details class="menu" id="user-menu">
+        <summary class="btn" aria-label="{{ t('menu.label') }}">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-user"></use></svg>
+          <span>{{ current_user }}</span>
+        </summary>
+        <div class="menu-panel">
+          <div class="menu-section">
+            <span class="muted small">{{ t('auth.signed_in_as') }}</span>
+            <b>{{ current_user }}</b>
+          </div>
+          <div class="menu-section">
+            <span class="menu-heading">
+              <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-settings"></use></svg>
+              {{ t('menu.settings') }}
+            </span>
+            <span class="muted small">{{ t('menu.language') }}</span>
+            <div class="seg">
+              {% for code, label in [('ko', '한국어'), ('en', 'English')] %}
+              <a class="seg-item{% if code == lang %} on{% endif %}" {% if code == lang %}aria-current="true"{% endif %}
+                 href="{{ url_for('i18n.set_lang', code=code, next=request.full_path.rstrip('?')) }}">{{ label }}</a>
+              {% endfor %}
+            </div>
+            <label class="muted small" for="setting-refresh">{{ t('menu.refresh') }}</label>
+            <select id="setting-refresh">
+              <option value="5">{{ t('menu.refresh_n', s=5) }}</option>
+              <option value="10">{{ t('menu.refresh_n', s=10) }}</option>
+              <option value="30">{{ t('menu.refresh_n', s=30) }}</option>
+              <option value="60">{{ t('menu.refresh_n', s=60) }}</option>
+              <option value="0">{{ t('menu.refresh_off') }}</option>
+            </select>
+            <span class="muted small">{{ t('menu.settings_note') }}</span>
+          </div>
+          <form method="post" action="{{ url_for('auth.logout') }}" class="menu-section">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn full" type="submit">{{ t('auth.logout') }}</button>
+          </form>
+        </div>
+      </details>
       {% endif %}
     </div>
   </header>
@@ -30,8 +65,9 @@
     {% if current_user %}
     <nav class="sidebar" aria-label="{{ t('nav.label') }}">
       {% for m in modules %}
-      <a href="{{ m.path }}" class="nav-item{% if m.id == active_module %} active{% endif %}">
-        <span>{{ m.name }}</span>
+      <a href="{{ m.path }}" class="nav-item{% if m.id == active_module %} active{% endif %}"
+         {% if m.id == active_module %}aria-current="page"{% endif %}>
+        <span class="nav-label"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-{{ m.icon }}"></use></svg>{{ m.name }}</span>
         {% if m.status == 'planned' %}<span class="pill planned">{{ t('status.planned_short') }}</span>{% endif %}
       </a>
       {% endfor %}
