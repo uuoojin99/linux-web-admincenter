@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar"><h2>{{ t('encryption.luks') }}</h2><button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button></div>
+  <p class="muted small" id="luks-note"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('encryption.col.device') }}</th><th class="num">{{ t('storage.col.size') }}</th><th>UUID</th>
+      <th>{{ t('encryption.col.version') }}</th><th>{{ t('encryption.col.cipher') }}</th><th>{{ t('encryption.col.keyslots') }}</th>
+      <th>{{ t('encryption.col.state') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="devices"></tbody>
+  </table></div>
+  <details class="spaced" id="dump-box"><summary>{{ t('encryption.dump') }}</summary><pre id="dump"></pre></details>
+</section>
+
+<section class="card spaced">
+  <div class="toolbar"><h2>{{ t('encryption.files') }}</h2><span id="gpg-slot"></span></div>
+  <p class="muted small">{{ t('encryption.files_note') }}</p>
+</section>
+
+<section class="card spaced" id="jobs"></section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/encryption.js') }}"></script>{% endblock %}

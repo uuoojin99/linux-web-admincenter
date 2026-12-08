@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <h2>{{ t('integrity.file_hash') }}</h2>
+  <form id="hash-form" class="stack-form">
+    <div class="toolbar">
+      <input id="hash-path" type="text" class="wide-input" placeholder="{{ t('integrity.path_ph') }}" aria-label="{{ t('integrity.path') }}" required>
+      <button class="btn primary" type="submit">{{ t('integrity.calculate') }}</button>
+      <span id="compare-slot"></span>
+    </div>
+    <div class="toolbar">
+      <span>{{ t('integrity.algorithms') }}:</span>
+      {% for a in ['md5', 'sha1', 'sha256', 'sha512'] %}
+      <label><input type="checkbox" name="algo" value="{{ a }}"{% if a == 'sha256' %} checked{% endif %}> {{ a.upper() }}</label>
+      {% endfor %}
+      <label><input type="checkbox" id="hash-root"> {{ t('integrity.use_root') }}</label>
+    </div>
+    <div class="toolbar">
+      <input id="hash-expected" type="text" class="wide-input mono" placeholder="{{ t('integrity.expected_ph') }}" aria-label="{{ t('integrity.expected') }}">
+    </div>
+  </form>
+  <p class="muted small">{{ t('integrity.weak_note') }}</p>
+  <div id="hash-result"></div>
+</section>
+
+<section class="card spaced">
+  <div class="toolbar"><h2>{{ t('integrity.baselines') }}</h2><span id="baseline-add"></span></div>
+  <p class="muted small">{{ t('integrity.baseline_note') }}</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('integrity.col.name') }}</th><th>{{ t('integrity.path') }}</th><th>{{ t('integrity.col.algorithm') }}</th>
+      <th class="num">{{ t('integrity.col.entries') }}</th><th>{{ t('integrity.col.created') }}</th><th>{{ t('integrity.col.last_check') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="baselines"></tbody>
+  </table></div>
+</section>
+
+<section class="card spaced hidden" id="changes-card">
+  <h2 id="changes-title"></h2>
+  <p id="changes-summary"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('integrity.col.path') }}</th><th>{{ t('integrity.col.change') }}</th><th>{{ t('integrity.col.detail') }}</th></tr></thead>
+    <tbody id="changes"></tbody>
+  </table></div>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('integrity.history') }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('logs.col.time') }}</th><th>{{ t('integrity.col.name') }}</th><th>{{ t('integrity.path') }}</th><th>{{ t('integrity.col.result') }}</th></tr></thead>
+    <tbody id="history"></tbody>
+  </table></div>
+</section>
+
+<section class="card spaced" id="jobs"></section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/integrity.js') }}"></script>{% endblock %}

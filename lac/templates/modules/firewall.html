@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<div class="panel-grid">
+  <section class="card">
+    <h2>{{ t('firewall.status') }}</h2>
+    <div id="fw-status"><p class="muted">{{ t('common.loading') }}</p></div>
+    <p id="fw-state-actions"></p>
+  </section>
+  <section class="card">
+    <h2>{{ t('firewall.ssh_guard') }}</h2>
+    <p class="muted small">{{ t('firewall.ssh_guard_body') }}</p>
+    <p id="fw-ssh"></p>
+  </section>
+</div>
+
+<section class="card spaced">
+  <div class="toolbar">
+    <h2>{{ t('firewall.rules') }}</h2>
+    <span id="add-slot"></span>
+    <button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('firewall.col.rule') }}</th><th>{{ t('firewall.col.note') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="rules"></tbody>
+  </table></div>
+  <p class="muted small">{{ t('firewall.rules_note') }}</p>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('firewall.applied') }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th class="num">#</th><th>{{ t('firewall.col.to') }}</th><th>{{ t('firewall.col.action') }}</th><th>{{ t('firewall.col.from') }}</th></tr></thead>
+    <tbody id="applied"></tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/firewall.js') }}"></script>{% endblock %}

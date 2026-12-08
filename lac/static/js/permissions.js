@@ -1,0 +1,165 @@
+"use strict";
+(() => {
+  const { t, el, chip, getJSON, send, showError, actionButton, act, form, confirmSimple, fmt, fmtTime } = window.LAC;
+  const $ = (s) => document.querySelector(s);
+  let CUR = null, USERS = [], GROUPS = [];
+
+  const policyMsg = (code) => code ? t(`perm.policy.${code}`) : null;
+
+  function renderInfo(d) {
+    const kv = el("dl", { class: "kv" });
+    const add = (k, v) => kv.append(el("dt", {}, k), el("dd", {}, v ?? "-"));
+    add(t("permissions.path"), el("code", {}, d.path));
+    if (d.real !== d.path) add(t("permissions.real"), el("code", {}, d.real));
+    add(t("permissions.col.type"), t(`permissions.type.${d.type}`));
+    if (d.target) add(t("permissions.target"), el("code", {}, d.target));
+    add(t("permissions.col.perm"), el("span", { class: "mono" }, `${d.symbolic}  (${d.mode})`));
+    add(t("permissions.col.owner"), `${d.owner} (${d.uid})`);
+    add(t("permissions.col.group"), `${d.group} (${d.gid})`);
+    add(t("permissions.col.size"), fmt.bytes(d.size));
+    add(t("permissions.col.mtime"), fmtTime(d.mtime));
+    $("#info").replaceChildren(kv);
+
+    const blocked = d.policy.change;
+    const opt = { title: blocked ? policyMsg(blocked) : "" };
+    const btns = [actionButton("chmod", () => chmodDialog(d), opt), actionButton("chown", () => chownDialog(d, "owner"), opt),
+                  actionButton("chgrp", () => chownDialog(d, "group"), opt)];
+    if (blocked) btns.forEach((b) => { b.disabled = true; });
+    $("#actions").replaceChildren(...btns);
+    $("#policy").textContent = blocked ? policyMsg(blocked)
+      : (d.type === "dir" ? (d.policy.recursive ? t("permissions.no_recursive", { why: policyMsg(d.policy.recursive) }) : t("permissions.recursive_ok")) : "");
+
+    const acl = d.acl;
+    if (acl.error) $("#acl").replaceChildren(el("p", { class: "muted" }, acl.error));
+    else $("#acl").replaceChildren(el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, t("permissions.acl.entry")),
+      el("th", {}, t("permissions.col.perm")), el("th", {}, t("permissions.acl.effective")), el("th", {}))),
+      el("tbody", {}, acl.entries.map((e) => el("tr", {},
+        el("td", { class: "mono" }, `${e.default ? "default:" : ""}${e.kind}:${e.name}`),
+        el("td", { class: "mono" }, e.perms), el("td", { class: "mono" }, e.effective || ""),
+        el("td", {}, e.name && (e.kind === "user" || e.kind === "group")
+          ? Object.assign(actionButton(t("common.delete"), () => aclRemove(d, e), { danger: true }), blocked ? { disabled: true } : {})
+          : null))))),
+      el("p", { class: "muted small" }, acl.extended ? t("permissions.acl.extended") : t("permissions.acl.basic")));
+    const ab = [actionButton(t("permissions.acl.add"), () => aclAdd(d))];
+    if (acl.extended) ab.push(actionButton(t("permissions.acl.clear"), () => aclClear(d), { danger: true }));
+    if (blocked) ab.forEach((b) => { b.disabled = true; b.title = policyMsg(blocked); });
+    $("#acl-actions").replaceChildren(...ab);
+  }
+
+  function renderChildren(d) {
+    $("#children-card").classList.toggle("hidden", d.type !== "dir");
+    const note = d.list_error ? t(d.list_error) : (d.truncated ? t("permissions.truncated", { n: d.children.length }) : "");
+    $("#list-note").textContent = note; $("#list-note").classList.toggle("hidden", !note);
+    $("#children").replaceChildren(...d.children.map((c) => {
+      const name = c.type === "dir" ? el("a", { href: "#" }, c.name + "/") : el("span", {}, c.name, c.target ? el("span", { class: "muted" }, ` → ${c.target}`) : "");
+      if (c.type === "dir") name.addEventListener("click", (e) => { e.preventDefault(); go(c.path); });
+      const tr = el("tr", { class: "clickable" },
+        el("td", {}, name), el("td", { class: "mono" }, c.symbolic || "?"), el("td", { class: "mono" }, c.mode || "?"),
+        el("td", {}, c.owner || "?"), el("td", {}, c.group || "?"), el("td", { class: "num" }, c.size != null ? fmt.bytes(c.size) : "-"),
+        el("td", { class: "small nowrap" }, fmtTime(c.mtime)));
+      if (c.type !== "dir") tr.addEventListener("click", () => go(c.path));
+      return tr;
+    }));
+  }
+
+  async function go(path) {
+    const d = await getJSON("/api/permissions?path=" + encodeURIComponent(path));
+    CUR = d;
+    $("#path").value = d.path;
+    renderInfo(d); renderChildren(d);
+    history.replaceState(null, "", "?path=" + encodeURIComponent(d.path));
+  }
+  const reload = () => go(CUR.path);
+  const recursiveField = (d) => d.type === "dir" && !d.policy.recursive
+    ? [{ name: "recursive", label: t("permissions.recursive"), type: "checkbox", help: t("permissions.recursive_help") }] : [];
+
+  // ------------------------------------------------------------ chmod (체크박스 ↔ 8진수 동기화)
+  async function chmodDialog(d) {
+    const grid = el("div", { class: "perm-grid" }, el("span"), ...["r", "w", "x"].map((p) => el("b", { class: "small" }, t(`permissions.bit.${p}`))));
+    const boxes = {};
+    const octal = el("input", { type: "text", value: d.mode.slice(-3), maxlength: "4", class: "mono", "aria-label": t("permissions.col.octal") });
+    for (const who of ["u", "g", "o"]) {
+      grid.append(el("span", {}, t(`permissions.who.${who}`)));
+      for (const [i, p] of ["r", "w", "x"].entries()) {
+        const cb = el("input", { type: "checkbox", "aria-label": `${who}${p}` });
+        boxes[`${who}${p}`] = [cb, [4, 2, 1][i]];
+        grid.append(el("label", {}, cb));
+      }
+    }
+    const fromOctal = () => {
+      const m = octal.value.slice(-3);
+      if (!/^[0-7]{3}$/.test(m)) return;
+      ["u", "g", "o"].forEach((w, i) => ["r", "w", "x"].forEach((p) => { const [cb, bit] = boxes[`${w}${p}`]; cb.checked = (Number(m[i]) & bit) !== 0; }));
+    };
+    const toOctal = () => {
+      const digits = ["u", "g", "o"].map((w) => ["r", "w", "x"].reduce((s, p) => s + (boxes[`${w}${p}`][0].checked ? boxes[`${w}${p}`][1] : 0), 0));
+      const sticky = octal.value.length === 4 ? octal.value[0] : "";
+      octal.value = sticky + digits.join("");
+    };
+    fromOctal();
+    octal.addEventListener("input", fromOctal);
+    Object.values(boxes).forEach(([cb]) => cb.addEventListener("change", toOctal));
+    const intro = el("div", {}, el("p", { class: "muted" }, t("permissions.chmod_intro", { path: d.path, mode: d.mode })), grid,
+      el("label", { class: "field" }, t("permissions.col.octal"), octal), el("small", { class: "muted" }, t("permissions.chmod_help")));
+    const v = await form({ title: `chmod · ${d.name}`, intro, fields: recursiveField(d), submit: t("common.apply"),
+      validate: () => (/^[0-7]{3,4}$/.test(octal.value) ? null : t("permissions.invalid_mode")) });
+    if (!v) return;
+    await act(send("/api/permissions/chmod", "POST", { path: d.path, mode: octal.value, recursive: !!v.recursive }), reload);
+  }
+
+  async function chownDialog(d, what) {
+    const fields = what === "owner"
+      ? [{ name: "owner", label: t("permissions.col.owner"), type: "select", value: d.owner, options: USERS.map((u) => ({ value: u })) },
+         { name: "group", label: t("permissions.col.group"), type: "select", value: "", options: [{ value: "", label: t("permissions.keep") }, ...GROUPS.map((g) => ({ value: g }))] }]
+      : [{ name: "group", label: t("permissions.col.group"), type: "select", value: d.group, options: GROUPS.map((g) => ({ value: g })) }];
+    const v = await form({ title: `${what === "owner" ? "chown" : "chgrp"} · ${d.name}`, submit: t("common.apply"),
+      intro: t("permissions.chown_intro", { path: d.path, owner: d.owner, group: d.group }), fields: [...fields, ...recursiveField(d)] });
+    if (!v) return;
+    await act(send("/api/permissions/chown", "POST", { path: d.path, owner: v.owner || null, group: v.group || null, recursive: !!v.recursive }), reload);
+  }
+
+  async function aclAdd(d) {
+    const v = await form({
+      title: t("permissions.acl.add_title", { name: d.name }), submit: t("common.apply"),
+      fields: [
+        { name: "kind", label: t("permissions.acl.kind"), type: "select", value: "u",
+          options: [{ value: "u", label: t("permissions.acl.kind_user") }, { value: "g", label: t("permissions.acl.kind_group") }, { value: "m", label: "mask" }] },
+        { name: "name", label: t("permissions.acl.name"), attrs: { list: "acl-names" }, help: t("permissions.acl.name_help") },
+        { name: "r", label: t("permissions.bit.r"), type: "checkbox", value: true },
+        { name: "w", label: t("permissions.bit.w"), type: "checkbox" },
+        { name: "x", label: t("permissions.bit.x"), type: "checkbox" },
+        ...(d.type === "dir" ? [{ name: "default", label: t("permissions.acl.default"), type: "checkbox", help: t("permissions.acl.default_help") }] : []),
+        ...recursiveField(d),
+      ],
+      validate: (v) => {
+        if (v.kind === "m") return v.name ? t("permissions.acl.mask_no_name") : null;
+        if (!v.name) return t("common.required", { field: t("permissions.acl.name") });
+        const list = v.kind === "u" ? USERS : GROUPS;
+        return list.includes(v.name) ? null : t("permissions.acl.unknown_name");
+      },
+    });
+    if (!v) return;
+    const perms = (v.r ? "r" : "-") + (v.w ? "w" : "-") + (v.x ? "x" : "-");
+    const entry = `${v.kind}:${v.kind === "m" ? "" : v.name}:${perms}`;
+    await act(send("/api/permissions/acl", "POST", { path: d.path, op: "set", entry, default: !!v.default, recursive: !!v.recursive }), reload);
+  }
+
+  async function aclRemove(d, e) {
+    const ok = await confirmSimple(t("permissions.acl.remove_title"), t("permissions.acl.remove_body", { entry: `${e.default ? "default:" : ""}${e.kind}:${e.name}`, path: d.path }), t("common.delete"), true);
+    if (ok) await act(send("/api/permissions/acl", "POST", { path: d.path, op: "remove", entry: `${e.kind[0]}:${e.name}`, default: e.default }), reload);
+  }
+
+  async function aclClear(d) {
+    const ok = await confirmSimple(t("permissions.acl.clear"), t("permissions.acl.clear_body", { path: d.path }), t("permissions.acl.clear"), true);
+    if (ok) await act(send("/api/permissions/acl", "POST", { path: d.path, op: "clear" }), reload);
+  }
+
+  $("#path-form").addEventListener("submit", (e) => { e.preventDefault(); go($("#path").value.trim()).catch(showError); });
+  $("#up").addEventListener("click", () => { if (CUR && CUR.parent) go(CUR.parent).catch(showError); });
+  Promise.all([getJSON("/api/users"), getJSON("/api/groups")]).then(([u, g]) => {
+    USERS = u.map((x) => x.name).sort(); GROUPS = g.map((x) => x.name).sort();
+    document.body.append(el("datalist", { id: "acl-names" }, [...new Set([...USERS, ...GROUPS])].map((n) => el("option", { value: n }))));
+  }).catch(() => {});
+  const init = new URLSearchParams(location.search).get("path");
+  go(init || "/home").catch(showError);
+})();

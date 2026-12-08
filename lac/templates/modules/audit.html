@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<div class="tabs" role="tablist">
+  {% for k in ['log', 'jobs'] %}
+  <button class="tab" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}" data-tab="{{ k }}">{{ t('audit.tab.' ~ k) }}</button>
+  {% endfor %}
+</div>
+
+<div class="tab-panel" id="panel-log">
+  <section class="card">
+    <form id="audit-filter" class="filter-grid">
+      <label>{{ t('audit.f.period') }}
+        <select name="days">
+          <option value="1">{{ t('audit.period.today') }}</option>
+          <option value="7" selected>{{ t('audit.period.7') }}</option>
+          <option value="30">{{ t('audit.period.30') }}</option>
+          <option value="">{{ t('audit.period.all') }}</option>
+          <option value="custom">{{ t('audit.period.custom') }}</option>
+        </select></label>
+      <label class="custom-date hidden">{{ t('audit.f.since') }} <input type="date" name="since"></label>
+      <label class="custom-date hidden">{{ t('audit.f.until') }} <input type="date" name="until"></label>
+      <label>{{ t('audit.f.user') }} <select name="user"><option value="">{{ t('audit.any') }}</option></select></label>
+      <label>{{ t('audit.f.module') }} <select name="module"><option value="">{{ t('audit.any') }}</option></select></label>
+      <label>{{ t('audit.f.action') }} <select name="action"><option value="">{{ t('audit.any') }}</option></select></label>
+      <label>{{ t('audit.f.result') }} <select name="result"><option value="">{{ t('audit.any') }}</option>
+        {% for r in ['success', 'failure', 'denied'] %}<option value="{{ r }}">{{ t('audit.result.' ~ r) }}</option>{% endfor %}</select></label>
+      <label>{{ t('audit.f.interface') }} <select name="interface"><option value="">{{ t('audit.any') }}</option></select></label>
+      <label class="grow">{{ t('audit.f.q') }} <input type="search" name="q" data-url-filter maxlength="200" placeholder="{{ t('audit.q_ph') }}"></label>
+      <div class="toolbar filter-actions">
+        <button class="btn primary" type="submit">{{ t('audit.apply') }}</button>
+        <button class="btn" type="button" id="audit-reset">{{ t('audit.reset') }}</button>
+        <a class="btn" id="export-csv" href="#" download>{{ t('audit.export_csv') }}</a>
+        <a class="btn" id="export-json" href="#" download>{{ t('audit.export_json') }}</a>
+      </div>
+    </form>
+  </section>
+
+  <section class="card spaced">
+    <h2>{{ t('audit.summary') }}</h2>
+    <div id="audit-summary" class="kv-inline"></div>
+    <div id="audit-modules" class="small"></div>
+    <div id="audit-problems-wrap" class="hidden">
+      <h3>{{ t('audit.problems') }}</h3>
+      <ul id="audit-problems" class="plain-list small"></ul>
+    </div>
+  </section>
+
+  <section class="card spaced">
+    <div class="toolbar"><h2>{{ t('audit.entries') }}</h2><span id="audit-count" class="muted"></span>
+      <span class="pager"><button type="button" class="btn small-btn" id="pg-prev">‹ {{ t('audit.prev') }}</button>
+        <span id="pg-info" class="muted small"></span>
+        <button type="button" class="btn small-btn" id="pg-next">{{ t('audit.next') }} ›</button></span></div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>{{ t('audit.col.time') }}</th><th>{{ t('audit.col.user') }}</th><th>{{ t('audit.col.source') }}</th>
+        <th>{{ t('audit.col.module') }}</th><th>{{ t('audit.col.action') }}</th><th>{{ t('audit.col.target') }}</th><th>{{ t('audit.col.result') }}</th></tr></thead>
+      <tbody id="audit-rows"></tbody>
+    </table></div>
+    <p class="muted small" id="audit-files"></p>
+  </section>
+</div>
+
+<div class="tab-panel hidden" id="panel-jobs">
+  <section class="card">
+    <div class="toolbar"><h2>{{ t('audit.jobs_title') }}</h2><span id="jobs-clear"></span></div>
+    <p class="muted small">{{ t('audit.jobs_note') }}</p>
+    <p class="error hidden" id="jobs-errors"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>{{ t('audit.jcol.source') }}</th><th>{{ t('jobs.col.task') }}</th><th>{{ t('jobs.col.state') }}</th>
+        <th>{{ t('jobs.col.started') }}</th><th>{{ t('audit.jcol.duration') }}</th><th>{{ t('jobs.col.result') }}</th></tr></thead>
+      <tbody id="job-rows"></tbody>
+    </table></div>
+    <h3 id="job-title" class="hidden"></h3>
+    <pre id="job-log" class="job-log hidden"></pre>
+  </section>
+</div>
+
+<dialog id="entry-dialog" class="form-dialog wide" aria-labelledby="entry-title">
+  <h2 id="entry-title"></h2>
+  <dl id="entry-kv" class="kv"></dl>
+  <div class="dialog-actions"><button type="button" class="btn" id="entry-close">{{ t('common.close') }}</button></div>
+</dialog>
+{% endblock %}
+{% block scripts %}<script type="application/json" id="module-names">{{ module_names|tojson }}</script><script src="{{ url_for('static', filename='js/audit.js') }}"></script>{% endblock %}

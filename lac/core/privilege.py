@@ -1,9 +1,9 @@
-"""관리자 권한 실행 경로 (Security Layer) - Phase 1: 설계 + 상태 확인만.
+"""관리자 권한 실행 경로 (Security Layer).
 
 설계
 ----
 웹서버/TUI 는 일반 사용자로 실행한다. root 가 필요한 작업은 오직 하나의
-helper 실행 파일을 sudo 로 호출해서 처리한다.
+helper 실행 파일(helper/lac-helper → /usr/local/libexec/lac/lac-helper)을 sudo 로 호출한다.
 
     /etc/sudoers.d/lac:
         <서비스계정> ALL=(root) NOPASSWD: /usr/local/libexec/lac/lac-helper
@@ -11,26 +11,49 @@ helper 실행 파일을 sudo 로 호출해서 처리한다.
     호출: sudo -n /usr/local/libexec/lac/lac-helper <action>
           (파라미터는 JSON 으로 stdin 전달 → 명령행/프로세스 목록에 노출되지 않음)
 
-- helper 는 root 소유, 0755, 상위 디렉터리도 root 소유여야 한다(변조 방지).
+- helper 는 root 소유, 0755, 상위 디렉터리도 root 소유여야 한다(변조 방지). 아니면 쓰지 않는다.
 - helper 는 자체 허용 목록(action → 고정 명령 템플릿)과 인자 검증을 다시 수행한다.
-  웹 계층 검증을 신뢰하지 않는 이중 검증 구조.
-- 비밀번호 같은 민감 값은 stdin 으로만 전달하고 감사 로그에는 마스킹한다.
-
-helper 설치와 sudoers 등록은 시스템 권한 변경이므로 Phase 3 에서 승인 후 진행한다.
-그 전까지 run_privileged() 는 항상 PrivilegeError("priv.unavailable") 를 낸다.
+- 설치: sudo sh helper/install.sh  /  제거: sudo sh helper/uninstall.sh
+- 설치되지 않았으면 run_privileged() 는 PrivilegeError("priv.unavailable") 를 낸다.
+- 감사 로그 기록이 필요한 변경 작업은 lac.core.ops.perform() 을 통해 호출한다.
 """
 from __future__ import annotations
 
 import json
 import os
 import stat
+import time
 
 from . import runner
 
 HELPER_PATH = "/usr/local/libexec/lac/lac-helper"
 
-# action 이름 → 설명. Phase 3 이후 모듈이 helper 와 함께 등록한다.
-PRIVILEGED_ACTIONS: dict[str, str] = {}
+# helper 가 지원하는 action (helper/lac-helper 의 ACTIONS 와 같아야 함 - 테스트로 검사)
+PRIVILEGED_ACTIONS: dict[str, str] = {
+    "user.create": "사용자 생성", "user.delete": "사용자 삭제", "user.modify": "사용자 정보 수정",
+    "user.password": "비밀번호 변경", "user.lock": "계정 비활성화", "user.unlock": "계정 활성화",
+    "user.status": "비밀번호 상태 조회 (/etc/shadow, 해시 제외)",
+    "group.create": "그룹 생성", "group.delete": "그룹 삭제", "group.modify": "그룹 이름 변경",
+    "group.add_member": "구성원 추가", "group.remove_member": "구성원 제거",
+    "perm.chmod": "권한 변경", "perm.chown": "소유자·그룹 변경", "perm.acl": "ACL 변경",
+    "proc.kill": "프로세스 신호 전송", "proc.sockets": "전체 소켓·프로세스 조회 (ss -p)",
+    "svc.action": "서비스 제어", "net.link": "인터페이스 활성화/비활성화",
+    "net.config": "IP·DNS 설정 변경",
+    "ufw.status": "방화벽 상태·규칙 조회", "ufw.rule_add": "방화벽 규칙 추가", "ufw.rule_delete": "방화벽 규칙 삭제",
+    "ufw.enable": "방화벽 켜기", "ufw.disable": "방화벽 끄기",
+    "pkg.job": "패키지 설치·삭제·업데이트 (백그라운드 작업)",
+    "cron.list": "모든 사용자 crontab 조회", "cron.save": "crontab 저장",
+    "disk.mount": "마운트", "disk.umount": "마운트 해제",
+    "integrity.hash": "파일 해시 계산 (root 읽기 전용)", "integrity.tree": "디렉터리 해시 목록 (root 읽기 전용)",
+    "crypt.status": "LUKS 볼륨 정보 조회 (luksDump)", "crypt.open": "LUKS 볼륨 열기", "crypt.close": "LUKS 볼륨 닫기",
+    "backup.list": "백업 설정·백업 파일·이력 조회", "backup.save": "백업 설정 저장·예약",
+    "backup.delete": "백업 설정 삭제", "backup.run": "백업 실행 (백그라운드 작업)",
+    "backup.exec": "백업 실제 수행 (예약·작업 전용, 웹에서 직접 호출하지 않음)",
+    "backup.contents": "백업 파일 내용 조회", "backup.restore": "백업 복구 (빈 디렉터리로)",
+    "backup.delete_archive": "백업 파일 삭제",
+}
+STATUS_TTL = 10  # 초
+_status_cache: tuple[float, dict] | None = None
 
 
 class PrivilegeError(RuntimeError):
@@ -56,7 +79,35 @@ def _helper_secure(path: str) -> bool:
         return False
 
 
-def status() -> dict:
+_helper_mod = None
+
+
+def helper_module():
+    """저장소의 helper/lac-helper 를 모듈로 불러온다 (경로 정책 공유·테스트용, 실행은 하지 않음)."""
+    global _helper_mod
+    if _helper_mod is None:
+        import importlib.machinery
+        import importlib.util
+        from pathlib import Path
+        src = Path(__file__).resolve().parents[2] / "helper" / "lac-helper"
+        loader = importlib.machinery.SourceFileLoader("lac_helper", str(src))
+        spec = importlib.util.spec_from_loader("lac_helper", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        _helper_mod = mod
+    return _helper_mod
+
+
+def status(*, fresh: bool = False) -> dict:
+    global _status_cache
+    now = time.monotonic()
+    if not fresh and _status_cache and now - _status_cache[0] < STATUS_TTL:
+        return _status_cache[1]
+    _status_cache = (now, _compute_status())
+    return _status_cache[1]
+
+
+def _compute_status() -> dict:
     installed = os.path.isfile(HELPER_PATH)
     secure = installed and _helper_secure(HELPER_PATH)
     sudo_ok = False
@@ -65,9 +116,18 @@ def status() -> dict:
             sudo_ok = runner.run("sudo", ["-n", "-l", HELPER_PATH], check=False, timeout=5).ok
         except runner.CommandError:
             sudo_ok = False
+    outdated = False
+    if installed:
+        try:
+            from pathlib import Path
+            repo = Path(__file__).resolve().parents[2] / "helper" / "lac-helper"
+            outdated = Path(HELPER_PATH).read_bytes() != repo.read_bytes()
+        except OSError:
+            outdated = False
     return {
         "helper": HELPER_PATH,
         "installed": installed,
+        "outdated": outdated,  # 저장소의 helper 와 설치본이 다름 → install.sh 재실행 필요
         "secure": secure,
         "sudo_allowed": sudo_ok,
         "available": bool(installed and secure and sudo_ok),
@@ -75,10 +135,24 @@ def status() -> dict:
     }
 
 
-def run_privileged(action: str, params: dict | None = None, *, timeout: int = 60) -> runner.Result:
+def run_privileged(action: str, params: dict | None = None, *, timeout: int = 90) -> dict:
+    """helper 를 실행하고 결과 JSON 을 반환한다.
+
+    반환: {"data": ..., "output": str, "commands": [[argv...], ...]}
+    실패: PrivilegeError(code, detail) - code 는 priv.* 또는 helper.* (i18n 키)
+    """
     if action not in PRIVILEGED_ACTIONS:
         raise PrivilegeError("priv.unknown_action", action)
     if not status()["available"]:
         raise PrivilegeError("priv.unavailable", HELPER_PATH)
-    return runner.run("sudo", ["-n", HELPER_PATH, action],
-                      stdin=json.dumps(params or {}), timeout=timeout, check=False)
+    res = runner.run("sudo", ["-n", HELPER_PATH, action],
+                     stdin=json.dumps(params or {}), timeout=timeout, check=False)
+    try:
+        body = json.loads(res.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        raise PrivilegeError("priv.bad_response", (res.stderr or res.stdout).strip()[:300])
+    if not body.get("ok"):
+        code = str(body.get("code", ""))
+        raise PrivilegeError(code if code.startswith("helper.") else "priv.bad_response",
+                             str(body.get("detail", ""))[:500])
+    return body

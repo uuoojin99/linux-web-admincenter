@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar">
+    <h2>{{ t('storage.devices') }}</h2>
+    <label><input id="show-loop" type="checkbox"> {{ t('storage.show_loop') }}</label>
+    <button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+  </div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('storage.col.device') }}</th><th>{{ t('storage.col.type') }}</th><th class="num">{{ t('storage.col.size') }}</th>
+      <th>{{ t('storage.col.fs') }}</th><th>UUID / {{ t('storage.col.label') }}</th><th>{{ t('storage.col.mountpoint') }}</th>
+      <th>{{ t('storage.col.usage') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="devices"></tbody>
+  </table></div>
+  <p class="muted small">{{ t('storage.mount_note') }}</p>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('storage.mounts') }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('storage.col.mountpoint') }}</th><th>{{ t('storage.col.source') }}</th><th>{{ t('storage.col.fs') }}</th>
+      <th class="num">{{ t('storage.col.size') }}</th><th class="num">{{ t('dashboard.used') }}</th><th class="num">{{ t('storage.col.avail') }}</th>
+      <th>{{ t('storage.col.usage') }}</th><th>{{ t('storage.col.options') }}</th></tr></thead>
+    <tbody id="mounts"></tbody>
+  </table></div>
+</section>
+
+<section class="card spaced">
+  <h2>/etc/fstab <span class="muted small">({{ t('storage.fstab_readonly') }})</span></h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('storage.col.source') }}</th><th>{{ t('storage.col.mountpoint') }}</th><th>{{ t('storage.col.fs') }}</th><th>{{ t('storage.col.options') }}</th></tr></thead>
+    <tbody id="fstab"></tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/storage.js') }}"></script>{% endblock %}

@@ -3,7 +3,7 @@
 status
   partial : 일부 기능 구현(조회 등). 구현 범위는 화면의 '구현 범위' 안내에 표시
   planned : 미구현. 공통 '준비 중' 페이지가 연결됨
-  done    : 요청서 기능 전체 구현 (현재 없음)
+  done    : 요청서 기능 전체 구현. needs_helper 모듈의 변경 기능은 root helper 설치 후 동작
 
 새 모듈 추가 절차
   1) lac/modules/<id>/__init__.py 에 Blueprint `bp` 정의 (페이지 엔드포인트 이름은 'page')
@@ -23,6 +23,8 @@ class Module:
     phase: int         # 요청서 개발 단계
     status: str = "planned"
     has_blueprint: bool = False
+    needs_helper: bool = False   # 변경 기능이 root helper 를 필요로 함 (미설치 시 안내 표시)
+    readonly: bool = False       # 조회 전용 모듈
 
     @property
     def path(self) -> str:
@@ -30,24 +32,24 @@ class Module:
 
 
 MODULES: tuple[Module, ...] = (
-    Module("dashboard", "Dashboard", "gauge", 2, "done", True),
-    Module("users", "Users", "user", 3, "partial", True),
-    Module("groups", "Groups", "users", 3, "partial", True),
-    Module("permissions", "Permissions", "lock", 3),
-    Module("network", "Network", "network", 3),
-    Module("firewall", "Firewall", "shield", 4),
-    Module("processes", "Processes", "cpu", 3),
-    Module("services", "Services", "server", 3),
-    Module("logs", "Logs", "file-text", 3),
-    Module("packages", "Packages", "package", 4),
-    Module("scheduler", "Scheduler", "clock", 4),
-    Module("storage", "Storage", "hard-drive", 4),
-    Module("encryption", "Encryption", "key", 5),
-    Module("compression", "Compression", "archive", 5),
-    Module("backup", "Backup", "save", 5),
-    Module("integrity", "Integrity", "check-shield", 5),
-    Module("commands", "Command Guide", "terminal", 6),
-    Module("audit", "Audit", "list", 6),
+    Module("dashboard", "Dashboard", "gauge", 2, "done", True, readonly=True),
+    Module("users", "Users", "user", 3, "done", True, needs_helper=True),
+    Module("groups", "Groups", "users", 3, "done", True, needs_helper=True),
+    Module("permissions", "Permissions", "lock", 3, "done", True, needs_helper=True),
+    Module("network", "Network", "network", 3, "done", True, needs_helper=True),
+    Module("firewall", "Firewall", "shield", 4, "done", True, needs_helper=True),
+    Module("processes", "Processes", "cpu", 3, "done", True, needs_helper=True),
+    Module("services", "Services", "server", 3, "done", True, needs_helper=True),
+    Module("logs", "Logs", "file-text", 3, "done", True, readonly=True),
+    Module("packages", "Packages", "package", 4, "done", True, needs_helper=True),
+    Module("scheduler", "Scheduler", "clock", 4, "done", True, needs_helper=True),
+    Module("storage", "Storage", "hard-drive", 4, "done", True, needs_helper=True),
+    Module("encryption", "Encryption", "key", 5, "done", True, needs_helper=True),
+    Module("compression", "Compression", "archive", 5, "done", True),
+    Module("backup", "Backup", "save", 5, "done", True, needs_helper=True),
+    Module("integrity", "Integrity", "check-shield", 5, "done", True),
+    Module("commands", "Command Guide", "terminal", 6, "done", True, readonly=True),
+    Module("audit", "Audit", "list", 6, "done", True, readonly=True),
 )
 
 BY_ID = {m.id: m for m in MODULES}

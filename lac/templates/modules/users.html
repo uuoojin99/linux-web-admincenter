@@ -4,16 +4,18 @@
 
 <section class="card">
   <div class="toolbar">
-    <input id="user-filter" type="search" placeholder="{{ t('users.filter_placeholder') }}" aria-label="{{ t('users.filter_placeholder') }}">
+    <input id="user-filter" data-url-filter data-url-uncheck="#only-regular" type="search" placeholder="{{ t('users.filter_placeholder') }}" aria-label="{{ t('users.filter_placeholder') }}">
     <label><input id="only-regular" type="checkbox" checked> {{ t('users.only_regular') }}</label>
     <span id="user-count" class="muted"></span>
+    <span id="create-slot"></span>
   </div>
   <div class="table-wrap">
     <table>
       <thead><tr>
         <th>{{ t('users.col.name') }}</th><th>UID</th><th>{{ t('users.col.primary') }}</th>
         <th>{{ t('users.col.supplementary') }}</th><th>{{ t('users.col.home') }}</th>
-        <th>{{ t('users.col.shell') }}</th><th>{{ t('users.col.type') }}</th>
+        <th>{{ t('users.col.shell') }}</th><th>{{ t('users.col.status') }}</th><th>{{ t('users.col.type') }}</th>
+        <th>{{ t('common.actions') }}</th>
       </tr></thead>
       <tbody id="user-rows"></tbody>
     </table>

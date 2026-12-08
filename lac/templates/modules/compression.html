@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <form id="list-form" class="toolbar">
+    <input id="archive" type="text" class="wide-input" placeholder="{{ t('compression.archive_ph') }}" aria-label="{{ t('compression.archive') }}">
+    <button class="btn" type="submit">{{ t('compression.list') }}</button>
+    <span id="op-slot"></span>
+  </form>
+  <p class="muted small">{{ t('compression.note') }}</p>
+  <div id="list-result" class="hidden">
+    <p id="list-summary"></p>
+    <p id="list-issues" class="warn-text hidden"></p>
+    <div class="table-wrap"><table>
+      <thead><tr><th>{{ t('compression.col.name') }}</th><th>{{ t('compression.col.type') }}</th><th class="num">{{ t('compression.col.size') }}</th>
+        <th>{{ t('compression.col.mode') }}</th><th>{{ t('compression.col.mtime') }}</th><th>{{ t('compression.col.note') }}</th></tr></thead>
+      <tbody id="entries"></tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="card spaced" id="jobs"></section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/compression.js') }}"></script>{% endblock %}

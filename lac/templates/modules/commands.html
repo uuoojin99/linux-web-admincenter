@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar">
+    <input id="cmd-q" type="search" class="wide-input" data-url-filter placeholder="{{ t('commands.search_ph') }}" aria-label="{{ t('commands.search_ph') }}" maxlength="100">
+    <span id="cmd-count" class="muted"></span>
+  </div>
+  <div class="cat-chips" role="group" aria-label="{{ t('commands.categories') }}">
+    <button type="button" class="cat-chip on" data-cat="" aria-pressed="true">{{ t('commands.all') }} <span class="muted">{{ total }}</span></button>
+    {% for c in categories %}
+    <button type="button" class="cat-chip" data-cat="{{ c.id }}" aria-pressed="false">{{ t('commands.cat.' ~ c.id) }} <span class="muted">{{ c.count }}</span></button>
+    {% endfor %}
+  </div>
+  <p class="muted small">{{ t('commands.note') }}</p>
+</section>
+
+<div class="cmd-layout">
+  <section class="card">
+    <div class="table-wrap cmd-list"><table>
+      <thead><tr><th>{{ t('commands.col.name') }}</th><th>{{ t('commands.col.desc') }}</th><th>{{ t('commands.col.flags') }}</th></tr></thead>
+      <tbody id="cmd-rows"></tbody>
+    </table></div>
+  </section>
+  <section class="card" id="cmd-detail" aria-live="polite">
+    <p class="muted">{{ t('commands.pick') }}</p>
+  </section>
+</div>
+
+<section class="card spaced hidden" id="man-card">
+  <div class="toolbar"><h2 id="man-title"></h2><button type="button" class="btn small-btn" id="man-close">{{ t('common.close') }}</button></div>
+  <pre id="man-text" class="man-text"></pre>
+</section>
+{% endblock %}
+{% block scripts %}<script type="application/json" id="module-links">{{ module_links|tojson }}</script><script src="{{ url_for('static', filename='js/commands.js') }}"></script>{% endblock %}

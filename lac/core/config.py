@@ -9,7 +9,7 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "0.3.0-phase2"
+VERSION = "0.7.0-phase6"
 
 
 def lac_home() -> Path:

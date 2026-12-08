@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token() }}">
+  <meta name="lac-priv" content="{{ '1' if priv_available else '0' }}">
   <title>{% block title %}{% if active_module %}{{ module_by_id[active_module].name }} · {% endif %}{{ t('app.name') }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -13,6 +14,15 @@
       <span class="logo" aria-hidden="true">LAC</span>
       <span class="brand-text"><b>{{ t('app.name') }}</b><small>{{ t('app.tagline') }}</small></span>
     </a>
+    {% if current_user %}
+    <form class="global-search" role="search" id="gs-form" autocomplete="off">
+      <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-search"></use></svg>
+      <input type="search" id="gs-input" placeholder="{{ t('search.placeholder') }}" aria-label="{{ t('search.label') }}"
+             role="combobox" aria-expanded="false" aria-controls="gs-results" aria-autocomplete="list" maxlength="64">
+      <kbd class="muted" aria-hidden="true">/</kbd>
+      <div id="gs-results" class="gs-results hidden" role="listbox" aria-label="{{ t('search.results') }}"></div>
+    </form>
+    {% endif %}
     <div class="top-actions">
       <a class="btn lang-toggle" href="{{ url_for('i18n.set_lang', code=other_lang, next=request.full_path.rstrip('?')) }}"
          title="{{ t('lang.switch_title') }}" lang="{{ other_lang }}">

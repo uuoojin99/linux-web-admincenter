@@ -4,18 +4,22 @@
 
 <section class="card">
   <div class="toolbar">
-    <input id="group-filter" type="search" placeholder="{{ t('groups.filter_placeholder') }}" aria-label="{{ t('groups.filter_placeholder') }}">
+    <input id="group-filter" data-url-filter type="search" placeholder="{{ t('groups.filter_placeholder') }}" aria-label="{{ t('groups.filter_placeholder') }}">
+    <label><input id="only-regular" type="checkbox"> {{ t('groups.only_regular') }}</label>
     <span id="group-count" class="muted"></span>
+    <span id="create-slot"></span>
   </div>
   <div class="table-wrap">
     <table>
       <thead><tr>
         <th>{{ t('groups.col.name') }}</th><th>GID</th>
         <th>{{ t('groups.col.primary_members') }}</th><th>{{ t('groups.col.supplementary_members') }}</th>
+        <th>{{ t('common.actions') }}</th>
       </tr></thead>
       <tbody id="group-rows"></tbody>
     </table>
   </div>
+  <p class="muted small">{{ t('groups.hint') }}</p>
 </section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/groups.js') }}"></script>{% endblock %}

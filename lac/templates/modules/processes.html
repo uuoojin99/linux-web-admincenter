@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<div class="tabs" role="tablist">
+  <button class="tab" role="tab" aria-selected="true" data-tab="procs">{{ t('processes.tab.list') }}</button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="ports">{{ t('processes.tab.ports') }}</button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="conns">{{ t('processes.tab.connections') }}</button>
+</div>
+
+<section class="card tab-panel" id="panel-procs">
+  <div class="toolbar">
+    <input id="proc-filter" type="search" placeholder="{{ t('processes.filter') }}" aria-label="{{ t('processes.filter') }}">
+    <label><input id="show-kernel" type="checkbox"> {{ t('processes.show_kernel') }}</label>
+    <label><input id="only-mine" type="checkbox"> {{ t('processes.only_user') }}</label>
+    <label><input id="auto" type="checkbox" checked> {{ t('processes.auto') }}</label>
+    <button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+    <span id="proc-count" class="muted"></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr id="proc-head">
+        <th class="sortable num" data-key="pid">PID</th>
+        <th class="sortable" data-key="user">{{ t('processes.col.user') }}</th>
+        <th class="sortable num" data-key="cpu" aria-sort="descending">CPU %</th>
+        <th class="sortable num" data-key="mem">{{ t('processes.col.mem') }}</th>
+        <th class="sortable num" data-key="rss">RSS</th>
+        <th class="sortable" data-key="state">{{ t('processes.col.state') }}</th>
+        <th class="sortable" data-key="started">{{ t('processes.col.started') }}</th>
+        <th class="sortable" data-key="cmd">{{ t('processes.col.cmd') }}</th>
+        <th>{{ t('common.actions') }}</th>
+      </tr></thead>
+      <tbody id="proc-rows"></tbody>
+    </table>
+  </div>
+  <p class="muted small">{{ t('processes.cpu_note') }}</p>
+</section>
+
+<section class="card tab-panel hidden" id="panel-ports">
+  <p class="muted small" id="ports-note"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('processes.col.proto') }}</th><th>{{ t('processes.col.address') }}</th><th class="num">{{ t('processes.col.port') }}</th>
+      <th>{{ t('processes.col.process') }}</th><th>{{ t('processes.col.scope') }}</th></tr></thead>
+    <tbody id="port-rows"></tbody>
+  </table></div>
+</section>
+
+<section class="card tab-panel hidden" id="panel-conns">
+  <div class="toolbar">
+    <input id="conn-filter" type="search" placeholder="{{ t('processes.conn_filter') }}" aria-label="{{ t('processes.conn_filter') }}">
+    <span id="conn-count" class="muted"></span>
+  </div>
+  <p class="muted small" id="conns-note"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('processes.col.proto') }}</th><th>{{ t('processes.col.state') }}</th><th>{{ t('processes.col.local') }}</th>
+      <th>{{ t('processes.col.peer') }}</th><th>{{ t('processes.col.process') }}</th></tr></thead>
+    <tbody id="conn-rows"></tbody>
+  </table></div>
+</section>
+
+<dialog id="detail" class="form-dialog">
+  <h2 id="detail-title"></h2>
+  <div id="detail-body"></div>
+  <form method="dialog" class="dialog-actions"><button class="btn">{{ t('common.close') }}</button></form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/processes.js') }}"></script>{% endblock %}

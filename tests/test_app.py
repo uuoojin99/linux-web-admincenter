@@ -22,6 +22,10 @@ from lac import create_app  # noqa: E402
 from lac.core import audit, auth, i18n, privilege, runner  # noqa: E402
 from lac.modules.registry import MODULES  # noqa: E402
 
+# 테스트는 실제 root helper 를 절대 실행하지 않는다 (설치되어 있어도 시스템 변경 방지)
+privilege.HELPER_PATH = "/nonexistent/lac-helper"
+privilege._status_cache = None
+
 PASSWORD = "test-password-123"
 ADMIN = "tester"
 
@@ -152,10 +156,13 @@ class LegacyApiRegressionTest(Base):
         self.assertTrue({"os", "kernel", "python", "addresses"} <= set(d))
 
     def test_write_methods_not_allowed(self):
+        # Phase 3: /api/users 는 GET·POST 만, 조회 전용 API 는 쓰기 메서드를 받지 않는다
         token = csrf_of(self.c.get("/").get_data(as_text=True))
-        for method in ("post", "put", "delete"):
-            r = getattr(self.c, method)("/api/users", headers={"X-CSRF-Token": token})
-            self.assertEqual(r.status_code, 405, method)
+        self.assertEqual(self.c.put("/api/users", headers={"X-CSRF-Token": token}).status_code, 405)
+        for path in ("/api/system", "/api/dashboard/metrics", "/api/logs", "/api/network"):
+            for method in ("post", "put", "delete"):
+                r = getattr(self.c, method)(path, headers={"X-CSRF-Token": token})
+                self.assertEqual(r.status_code, 405, f"{method} {path}")
 
     def test_post_without_csrf_rejected(self):
         r = self.c.post("/logout")
@@ -261,8 +268,11 @@ class CoreTest(unittest.TestCase):
 
     def test_privileged_disabled(self):
         with self.assertRaises(privilege.PrivilegeError) as cm:
-            privilege.run_privileged("user.create", {"name": "x"})
+            privilege.run_privileged("no.such_action", {"name": "x"})
         self.assertEqual(cm.exception.code, "priv.unknown_action")
+        with self.assertRaises(privilege.PrivilegeError) as cm:
+            privilege.run_privileged("user.create", {"name": "x"})
+        self.assertEqual(cm.exception.code, "priv.unavailable")
         self.assertFalse(privilege.status()["available"])
 
     def test_audit_masks_secrets(self):

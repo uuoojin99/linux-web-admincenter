@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <form id="log-form" class="toolbar">
+    <label>{{ t('logs.source') }}
+      <select id="source" name="source">
+        <option value="system">{{ t('logs.src.system') }}</option>
+        <option value="auth">{{ t('logs.src.auth') }}</option>
+        <option value="kernel">{{ t('logs.src.kernel') }}</option>
+        <option value="service">{{ t('logs.src.service') }}</option>
+      </select></label>
+    <label id="unit-wrap" class="hidden">{{ t('logs.unit') }}
+      <input id="unit" name="unit" list="unit-list" placeholder="ssh.service" autocomplete="off">
+      <datalist id="unit-list"></datalist></label>
+    <label>{{ t('logs.priority') }}
+      <select id="priority" name="priority">
+        <option value="">{{ t('logs.prio.all') }}</option>
+        {% for p in range(0, 8) %}<option value="{{ p }}">{{ t('logs.prio.' ~ p) }}</option>{% endfor %}
+      </select></label>
+    <label>{{ t('logs.since') }}
+      <select id="since" name="since">
+        <option value="">{{ t('logs.since.all') }}</option>
+        {% for s in ['15m', '1h', '6h', '24h', '7d', 'today', 'boot'] %}<option value="{{ s }}"{% if s == '24h' %} selected{% endif %}>{{ t('logs.since.' ~ s) }}</option>{% endfor %}
+      </select></label>
+    <label>{{ t('logs.lines') }}
+      <select id="lines" name="lines">
+        {% for n in [100, 200, 500, 1000] %}<option value="{{ n }}"{% if n == 200 %} selected{% endif %}>{{ n }}</option>{% endfor %}
+      </select></label>
+    <input id="grep" name="grep" type="search" placeholder="{{ t('logs.search') }}" aria-label="{{ t('logs.search') }}" maxlength="200">
+    <button class="btn primary" type="submit">{{ t('logs.query') }}</button>
+    <button class="btn" type="button" id="live">{{ t('logs.live_start') }}</button>
+  </form>
+  <p class="muted small" id="log-meta" aria-live="polite"></p>
+  <p class="error hidden" id="access-note">{{ t('logs.limited_access') }}</p>
+  <div class="table-wrap">
+    <table class="log-table">
+      <thead><tr><th>{{ t('logs.col.time') }}</th><th>{{ t('logs.col.priority') }}</th><th>{{ t('logs.col.source') }}</th><th>{{ t('logs.col.message') }}</th></tr></thead>
+      <tbody id="log-rows"></tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/logs.js') }}"></script>{% endblock %}

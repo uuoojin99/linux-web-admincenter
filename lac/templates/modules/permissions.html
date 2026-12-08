@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <form id="path-form" class="path-bar">
+    <button class="btn" type="button" id="up" title="{{ t('permissions.up') }}" aria-label="{{ t('permissions.up') }}">↑</button>
+    <input id="path" type="text" value="/home" aria-label="{{ t('permissions.path') }}" spellcheck="false" autocomplete="off">
+    <button class="btn primary" type="submit">{{ t('permissions.inspect') }}</button>
+  </form>
+</section>
+
+<div class="panel-grid">
+  <section class="card">
+    <h2>{{ t('permissions.info') }}</h2>
+    <div id="info"></div>
+    <p id="actions"></p>
+    <p class="muted small" id="policy"></p>
+  </section>
+  <section class="card">
+    <h2>ACL</h2>
+    <div id="acl"></div>
+    <p id="acl-actions"></p>
+  </section>
+</div>
+
+<section class="card spaced" id="children-card">
+  <h2>{{ t('permissions.children') }}</h2>
+  <p class="muted small hidden" id="list-note"></p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('permissions.col.name') }}</th><th>{{ t('permissions.col.perm') }}</th><th>{{ t('permissions.col.octal') }}</th>
+      <th>{{ t('permissions.col.owner') }}</th><th>{{ t('permissions.col.group') }}</th><th class="num">{{ t('permissions.col.size') }}</th>
+      <th>{{ t('permissions.col.mtime') }}</th></tr></thead>
+    <tbody id="children"></tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/permissions.js') }}"></script>{% endblock %}

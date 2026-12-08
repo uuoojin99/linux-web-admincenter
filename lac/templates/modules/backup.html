@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar"><h2>{{ t('backup.profiles') }}</h2><span id="add-slot"></span>
+    <button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button></div>
+  <p class="muted small">{{ t('backup.profiles_note') }}</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('backup.col.name') }}</th><th>{{ t('backup.col.sources') }}</th><th>{{ t('backup.col.dest') }}</th>
+      <th>{{ t('backup.col.format') }}</th><th>{{ t('backup.col.schedule') }}</th><th>{{ t('backup.col.last') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="profiles"></tbody>
+  </table></div>
+</section>
+
+<section class="card spaced hidden" id="archives-card">
+  <h2 id="archives-title"></h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('backup.col.file') }}</th><th class="num">{{ t('storage.col.size') }}</th><th>{{ t('backup.col.time') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="archives"></tbody>
+  </table></div>
+  <p class="muted small">{{ t('backup.restore_note') }}</p>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('backup.jobs') }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('packages.col.job') }}</th><th>{{ t('packages.col.command') }}</th><th>{{ t('packages.col.state') }}</th><th>{{ t('packages.col.started') }}</th></tr></thead>
+    <tbody id="jobs"></tbody>
+  </table></div>
+  <div id="job-detail" class="hidden"><h3 id="job-title"></h3><pre class="job-log" id="job-log"></pre></div>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('backup.history') }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('backup.col.time') }}</th><th>{{ t('backup.col.name') }}</th><th>{{ t('backup.col.trigger') }}</th><th>{{ t('packages.col.state') }}</th>
+      <th class="num">{{ t('storage.col.size') }}</th><th class="num">{{ t('backup.col.duration') }}</th><th>{{ t('backup.col.file') }}</th></tr></thead>
+    <tbody id="history"></tbody>
+  </table></div>
+</section>
+
+<dialog id="contents" class="form-dialog wide">
+  <h2 id="contents-title"></h2>
+  <p class="muted small" id="contents-summary"></p>
+  <pre id="contents-body" class="job-log"></pre>
+  <form method="dialog" class="dialog-actions"><button class="btn">{{ t('common.close') }}</button></form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/backup.js') }}"></script>{% endblock %}

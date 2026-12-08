@@ -1,0 +1,1786 @@
+#!/usr/bin/python3 -I
+"""LAC root helper - sudo 로 실행되는 유일한 관리자 권한 진입점.
+
+설치 위치: /usr/local/libexec/lac/lac-helper (root:root 0755)
+sudoers  : <LAC 실행 계정> ALL=(root) NOPASSWD: /usr/local/libexec/lac/lac-helper
+
+호출 규약
+  sudo -n /usr/local/libexec/lac/lac-helper <action>   (파라미터는 stdin JSON)
+  stdout 에 JSON 한 개를 출력한다.
+    성공: {"ok": true, "data": ..., "commands": [[argv...], ...]}
+    실패: {"ok": false, "code": "helper.<이유>", "detail": "..."}
+
+보안 원칙
+  - 웹 계층의 검증을 믿지 않고 여기서 다시 검증한다 (이중 검증).
+  - action 마다 고정된 명령 템플릿만 쓴다. shell=False, 절대경로, 고정 환경변수.
+  - root·시스템 계정, 이 helper 를 호출한 계정, 핵심 시스템 경로·서비스는 보호한다.
+  - 비밀번호는 stdin 으로만 chpasswd 에 넘기고 출력·명령 기록에 넣지 않는다.
+  - 이 파일은 lac 패키지를 import 하지 않는다 (설치본만으로 동작, -I 격리 모드).
+
+plan_<action>(params) 는 검증 후 실행 계획(Step 목록)만 만든다. 테스트는 이 함수로
+실제 시스템을 바꾸지 않고 검증 로직을 확인한다.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+
+MAX_INPUT = 64 * 1024
+TIMEOUT = 60
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
+
+BIN = {
+    "useradd": "/usr/sbin/useradd", "userdel": "/usr/sbin/userdel", "usermod": "/usr/sbin/usermod",
+    "chpasswd": "/usr/sbin/chpasswd", "passwd": "/usr/bin/passwd", "chage": "/usr/bin/chage",
+    "groupadd": "/usr/sbin/groupadd", "groupdel": "/usr/sbin/groupdel", "groupmod": "/usr/sbin/groupmod",
+    "gpasswd": "/usr/bin/gpasswd",
+    "chmod": "/usr/bin/chmod", "chown": "/usr/bin/chown", "setfacl": "/usr/bin/setfacl",
+    "systemctl": "/usr/bin/systemctl", "ss": "/usr/bin/ss", "ip": "/usr/sbin/ip",
+    "nmcli": "/usr/bin/nmcli",
+    "ufw": "/usr/sbin/ufw", "sshd": "/usr/sbin/sshd", "systemd-run": "/usr/bin/systemd-run",
+    "crontab": "/usr/bin/crontab", "mount": "/usr/bin/mount", "umount": "/usr/bin/umount",
+    "lsblk": "/usr/bin/lsblk", "cryptsetup": "/usr/sbin/cryptsetup",
+}
+for _k in ("chmod", "chown", "systemctl", "ip"):  # 배포판에 따라 /bin 에만 있을 수 있음
+    if not os.path.exists(BIN[_k]):
+        for _alt in (f"/bin/{_k}", f"/sbin/{_k}", f"/usr/sbin/{_k}"):
+            if os.path.exists(_alt):
+                BIN[_k] = _alt
+                break
+
+NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9@._:\\-]{0,126}\.service$")
+IFNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,14}$")
+MODE_RE = re.compile(r"^[0-7]{3,4}$")
+ACL_RE = re.compile(r"^(u|g|m|o|user|group|mask|other):([a-z_][a-z0-9_-]{0,31})?(:[rwxX-]{0,3})?$")
+NOLOGIN = ("/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false")
+SIGNALS = {"TERM": signal.SIGTERM, "KILL": signal.SIGKILL, "HUP": signal.SIGHUP,
+           "INT": signal.SIGINT, "STOP": signal.SIGSTOP, "CONT": signal.SIGCONT}
+
+# 권한·소유자를 바꿀 수 없는 경로 (realpath 기준, 하위 포함)
+DENY_PREFIXES = (
+    "/proc", "/sys", "/dev", "/run", "/boot", "/usr", "/bin", "/sbin", "/lib", "/lib32",
+    "/lib64", "/libx32", "/snap", "/etc/shadow", "/etc/gshadow", "/etc/passwd", "/etc/group",
+    "/etc/sudoers", "/etc/sudoers.d", "/etc/pam.d", "/etc/security", "/etc/ssh",
+    "/etc/systemd", "/root/.ssh", "/usr/local/libexec/lac",
+)
+# 이 디렉터리 자체는 변경 불가 (하위 항목은 가능)
+DENY_EXACT = ("/", "/etc", "/home", "/root", "/var", "/opt", "/srv", "/tmp", "/mnt", "/media",
+              "/var/log", "/var/lib", "/var/tmp", "/var/www")
+# 재귀(-R) 변경은 이 경로 아래에서만 허용
+RECURSIVE_ROOTS = ("/home", "/srv", "/opt", "/var/www", "/tmp", "/mnt", "/media")
+
+# 중지·비활성화할 수 없는 서비스 (원격 접속 차단·시스템 불안정 방지)
+PROTECTED_UNITS = {
+    "dbus.service", "dbus-broker.service", "systemd-journald.service", "systemd-logind.service",
+    "systemd-udevd.service", "ssh.service", "sshd.service", "NetworkManager.service",
+    "systemd-networkd.service", "systemd-resolved.service", "polkit.service", "lac.service",
+}
+
+
+class HelperError(Exception):
+    def __init__(self, code: str, detail: str = ""):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+
+class Step:
+    """실행할 명령 하나. stdin 은 기록하지 않는다(비밀번호 보호)."""
+
+    def __init__(self, argv: list[str], stdin: str | None = None, func=None, show=None, errors=None):
+        self.argv = argv
+        self.errors = errors or {}  # 종료 코드 → 오류 코드 (예: 2 → helper.bad_secret)
+        self.stdin = stdin
+        self.func = func          # 명령 대신 실행할 파이썬 함수 (예: os.kill)
+        self.show = show or argv  # 감사 로그에 남길 형태
+
+    def __repr__(self):
+        return f"Step({self.show!r})"
+
+
+# ================================================================ 공통 검증
+def _str(params: dict, key: str, *, required=True, max_len=256, default=None) -> str | None:
+    v = params.get(key, default)
+    if v is None or v == "":
+        if required:
+            raise HelperError("helper.invalid", f"{key} is required")
+        return None
+    if not isinstance(v, str) or len(v) > max_len or any(c in v for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", f"{key}")
+    return v
+
+
+def _bool(params: dict, key: str) -> bool:
+    v = params.get(key, False)
+    if not isinstance(v, bool):
+        raise HelperError("helper.invalid", key)
+    return v
+
+
+def _name(params: dict, key: str, *, required=True) -> str | None:
+    v = _str(params, key, required=required, max_len=32)
+    if v is not None and not NAME_RE.match(v):
+        raise HelperError("helper.invalid", f"{key}: {v!r}")
+    return v
+
+
+def _name_list(params: dict, key: str) -> list[str] | None:
+    v = params.get(key)
+    if v is None:
+        return None
+    if not isinstance(v, list) or len(v) > 64:
+        raise HelperError("helper.invalid", key)
+    out = []
+    for item in v:
+        if not isinstance(item, str) or not NAME_RE.match(item):
+            raise HelperError("helper.invalid", f"{key}: {item!r}")
+        if item not in out:
+            out.append(item)
+    return out
+
+
+def _login_defs() -> dict[str, int]:
+    vals = {"UID_MIN": 1000, "UID_MAX": 60000, "GID_MIN": 1000, "GID_MAX": 60000}
+    try:
+        with open("/etc/login.defs", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.match(r"^\s*(UID_MIN|UID_MAX|GID_MIN|GID_MAX)\s+(\d+)", line)
+                if m:
+                    vals[m.group(1)] = int(m.group(2))
+    except OSError:
+        pass
+    return vals
+
+
+def _passwd() -> dict[str, dict]:
+    users = {}
+    with open("/etc/passwd", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.rstrip("\n").split(":")
+            if len(p) == 7:
+                users[p[0]] = {"uid": int(p[2]), "gid": int(p[3]), "home": p[5], "shell": p[6]}
+    return users
+
+
+def _groups() -> dict[str, dict]:
+    groups = {}
+    with open("/etc/group", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.rstrip("\n").split(":")
+            if len(p) == 4:
+                groups[p[0]] = {"gid": int(p[2]), "members": [m for m in p[3].split(",") if m]}
+    return groups
+
+
+def _invoker() -> str | None:
+    return os.environ.get("SUDO_USER") or None
+
+
+def _shells() -> set[str]:
+    shells = set(NOLOGIN)
+    try:
+        with open("/etc/shells", encoding="utf-8") as f:
+            shells.update(l.strip() for l in f if l.strip().startswith("/"))
+    except OSError:
+        pass
+    return shells
+
+
+def _regular_user(name: str, *, allow_invoker=True) -> dict:
+    """변경 가능한 일반 사용자인지 확인 (root·시스템 계정 보호)."""
+    users = _passwd()
+    if name not in users:
+        raise HelperError("helper.not_found", f"user {name}")
+    d = _login_defs()
+    u = users[name]
+    if not (d["UID_MIN"] <= u["uid"] <= d["UID_MAX"]):
+        raise HelperError("helper.protected", f"system account {name} (uid {u['uid']})")
+    if not allow_invoker and name == _invoker():
+        raise HelperError("helper.protected", f"{name} runs LAC")
+    return u
+
+
+def _gecos(params: dict) -> str | None:
+    v = _str(params, "comment", required=False, max_len=128)
+    if v is not None and ":" in v:
+        raise HelperError("helper.invalid", "comment must not contain ':'")
+    return v
+
+
+def _shell(params: dict) -> str | None:
+    v = _str(params, "shell", required=False, max_len=64)
+    if v is not None and v not in _shells():
+        raise HelperError("helper.invalid", f"shell {v} is not in /etc/shells")
+    return v
+
+
+def _existing_groups(names: list[str] | None) -> None:
+    if not names:
+        return
+    groups = _groups()
+    for g in names:
+        if g not in groups:
+            raise HelperError("helper.not_found", f"group {g}")
+
+
+# ================================================================ 사용자
+def plan_user_create(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    if name in _passwd():
+        raise HelperError("helper.exists", f"user {name}")
+    if name in _groups() and not p.get("group"):
+        raise HelperError("helper.exists", f"group {name} (choose a primary group)")
+    comment, shell = _gecos(p), _shell(p) or "/bin/bash"
+    group = _name(p, "group", required=False)
+    groups = _name_list(p, "groups") or []
+    _existing_groups(([group] if group else []) + groups)
+    argv = [BIN["useradd"], "-s", shell]
+    argv += ["-m"] if _bool(p, "create_home") else ["-M"]
+    if comment:
+        argv += ["-c", comment]
+    argv += ["-g", group] if group else ["-U"]
+    if groups:
+        argv += ["-G", ",".join(groups)]
+    uid = p.get("uid")
+    if uid not in (None, ""):
+        d = _login_defs()
+        if not isinstance(uid, int) or isinstance(uid, bool) or not d["UID_MIN"] <= uid <= d["UID_MAX"]:
+            raise HelperError("helper.invalid", f"uid must be {d['UID_MIN']}-{d['UID_MAX']}")
+        if any(u["uid"] == uid for u in _passwd().values()):
+            raise HelperError("helper.exists", f"uid {uid}")
+        argv += ["-u", str(uid)]
+    steps = [Step(argv + ["--", name])]
+    pw = _str(p, "password", required=False, max_len=256)
+    if pw:
+        steps.append(Step([BIN["chpasswd"]], stdin=f"{name}:{pw}\n",
+                          show=[BIN["chpasswd"], f"<{name}:***>"]))
+    else:  # 비밀번호 없이 만든 계정은 잠긴 상태(useradd 기본 '!')로 남는다
+        pass
+    return steps
+
+
+def plan_user_delete(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    _regular_user(name, allow_invoker=False)
+    argv = [BIN["userdel"]] + (["-r"] if _bool(p, "remove_home") else []) + ["--", name]
+    steps = [Step(argv)]
+    # userdel 은 crontab 을 지우지 않는다. 같은 이름으로 새 계정을 만들면 예전 작업이 살아나므로 함께 지운다
+    if os.path.exists(os.path.join(CRON_DIR, name)):
+        steps.insert(0, Step([BIN["crontab"], "-u", name, "-r"]))
+    return steps
+
+
+def plan_user_modify(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    _regular_user(name)
+    argv = [BIN["usermod"]]
+    comment = p.get("comment")
+    if comment is not None:
+        if comment == "":
+            argv += ["-c", ""]
+        else:
+            argv += ["-c", _gecos(p)]
+    shell = _shell(p)
+    if shell:
+        if name == _invoker() and shell in NOLOGIN:
+            raise HelperError("helper.protected", f"{name} runs LAC")
+        argv += ["-s", shell]
+    group = _name(p, "group", required=False)
+    if group:
+        _existing_groups([group])
+        argv += ["-g", group]
+    groups = _name_list(p, "groups")
+    if groups is not None:
+        _existing_groups(groups)
+        if name == _invoker():  # LAC 실행 계정의 sudo 권한은 빼지 않는다
+            cur = [g for g, info in _groups().items() if name in info["members"]]
+            for keep in ("sudo", "wheel", "adm"):
+                if keep in cur and keep not in groups:
+                    raise HelperError("helper.protected", f"{name} must stay in {keep}")
+        argv += ["-G", ",".join(groups)]
+    if len(argv) == 1:
+        raise HelperError("helper.invalid", "nothing to change")
+    return [Step(argv + ["--", name])]
+
+
+def plan_user_password(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    _regular_user(name)
+    pw = _str(p, "password", max_len=256)
+    steps = [Step([BIN["chpasswd"]], stdin=f"{name}:{pw}\n", show=[BIN["chpasswd"], f"<{name}:***>"])]
+    if _bool(p, "expire"):
+        steps.append(Step([BIN["passwd"], "-e", "--", name]))
+    return steps
+
+
+def plan_user_lock(p: dict) -> list[Step]:
+    """계정 비활성화: 비밀번호 잠금 + 계정 만료(SSH 키 로그인도 차단)."""
+    name = _name(p, "name")
+    _regular_user(name, allow_invoker=False)
+    return [Step([BIN["usermod"], "-L", "-e", "1", "--", name])]
+
+
+def plan_user_unlock(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    _regular_user(name)
+    return [Step([BIN["usermod"], "-U", "-e", "", "--", name])]
+
+
+def _shadow_status(path: str = "/etc/shadow") -> dict:
+    """비밀번호 상태만 반환한다. 해시 값은 절대 내보내지 않는다."""
+    out = {}
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.rstrip("\n").split(":")
+            if len(p) < 9:
+                continue
+            h = p[1]
+            if h == "":
+                state = "empty"            # 비밀번호 없이 로그인 가능 (위험)
+            elif h in ("!", "*", "!*", "!!"):
+                state = "no_password"      # 비밀번호 미설정 (로그인 불가)
+            elif h.startswith("!"):
+                state = "locked"           # 비밀번호 잠금 (usermod -L)
+            elif h.startswith("*"):
+                state = "no_password"
+            else:
+                state = "set"
+
+            def num(s):
+                return int(s) if s.strip().lstrip("-").isdigit() else None
+            out[p[0]] = {"state": state, "last_change": num(p[2]), "min": num(p[3]),
+                         "max": num(p[4]), "warn": num(p[5]), "inactive": num(p[6]),
+                         "expire": num(p[7])}
+    return out
+
+
+def plan_user_status(p: dict) -> list[Step]:
+    return [Step(["read", "/etc/shadow"], func=_shadow_status)]
+
+
+# ================================================================ 그룹
+def _changeable_group(name: str) -> dict:
+    groups = _groups()
+    if name not in groups:
+        raise HelperError("helper.not_found", f"group {name}")
+    d = _login_defs()
+    g = groups[name]
+    if not d["GID_MIN"] <= g["gid"] <= d["GID_MAX"]:
+        raise HelperError("helper.protected", f"system group {name} (gid {g['gid']})")
+    return g
+
+
+def plan_group_create(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    if name in _groups():
+        raise HelperError("helper.exists", f"group {name}")
+    argv = [BIN["groupadd"]]
+    gid = p.get("gid")
+    if gid not in (None, ""):
+        d = _login_defs()
+        if not isinstance(gid, int) or isinstance(gid, bool) or not d["GID_MIN"] <= gid <= d["GID_MAX"]:
+            raise HelperError("helper.invalid", f"gid must be {d['GID_MIN']}-{d['GID_MAX']}")
+        if any(g["gid"] == gid for g in _groups().values()):
+            raise HelperError("helper.exists", f"gid {gid}")
+        argv += ["-g", str(gid)]
+    return [Step(argv + ["--", name])]
+
+
+def plan_group_delete(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    g = _changeable_group(name)
+    owners = [u for u, info in _passwd().items() if info["gid"] == g["gid"]]
+    if owners:
+        raise HelperError("helper.in_use", f"primary group of {', '.join(owners)}")
+    return [Step([BIN["groupdel"], "--", name])]
+
+
+def plan_group_modify(p: dict) -> list[Step]:
+    name = _name(p, "name")
+    _changeable_group(name)
+    new = _name(p, "new_name")
+    if new == name:
+        raise HelperError("helper.invalid", "nothing to change")
+    if new in _groups():
+        raise HelperError("helper.exists", f"group {new}")
+    return [Step([BIN["groupmod"], "-n", new, "--", name])]
+
+
+def _member_args(p: dict) -> tuple[str, str]:
+    group, user = _name(p, "group"), _name(p, "user")
+    if group not in _groups():
+        raise HelperError("helper.not_found", f"group {group}")
+    users = _passwd()
+    if user not in users:
+        raise HelperError("helper.not_found", f"user {user}")
+    d = _login_defs()
+    if not d["UID_MIN"] <= users[user]["uid"] <= d["UID_MAX"]:
+        raise HelperError("helper.protected", f"system account {user}")
+    return group, user
+
+
+def plan_group_add_member(p: dict) -> list[Step]:
+    group, user = _member_args(p)
+    if user in _groups()[group]["members"]:
+        raise HelperError("helper.exists", f"{user} in {group}")
+    return [Step([BIN["gpasswd"], "-a", user, group])]
+
+
+def plan_group_remove_member(p: dict) -> list[Step]:
+    group, user = _member_args(p)
+    if user not in _groups()[group]["members"]:
+        raise HelperError("helper.not_found", f"{user} not in {group}")
+    if user == _invoker() and group in ("sudo", "wheel", "adm"):
+        raise HelperError("helper.protected", f"{user} must stay in {group}")
+    return [Step([BIN["gpasswd"], "-d", user, group])]
+
+
+# ================================================================ 권한
+def _under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def check_path(raw, *, recursive=False) -> str:
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 \
+            or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", "path must be absolute")
+    real = os.path.realpath(raw)
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", real)
+    if real in DENY_EXACT or any(_under(real, d) for d in DENY_PREFIXES):
+        raise HelperError("helper.path_denied", real)
+    if recursive:
+        if not os.path.isdir(real):
+            raise HelperError("helper.invalid", "recursive needs a directory")
+        if not any(_under(real, r) and real != r for r in RECURSIVE_ROOTS):
+            raise HelperError("helper.recursive_denied", real)
+    return real
+
+
+def plan_perm_chmod(p: dict) -> list[Step]:
+    rec = _bool(p, "recursive")
+    path = check_path(p.get("path"), recursive=rec)
+    mode = _str(p, "mode", max_len=4)
+    if not MODE_RE.match(mode):
+        raise HelperError("helper.invalid", "mode must be octal like 755")
+    if len(mode) == 4 and int(mode[0]) & 0o6:
+        raise HelperError("helper.mode_denied", "setuid/setgid bits are not allowed")
+    return [Step([BIN["chmod"]] + (["-R"] if rec else []) + ["--", mode, path])]
+
+
+def plan_perm_chown(p: dict) -> list[Step]:
+    rec = _bool(p, "recursive")
+    path = check_path(p.get("path"), recursive=rec)
+    owner, group = _name(p, "owner", required=False), _name(p, "group", required=False)
+    if not owner and not group:
+        raise HelperError("helper.invalid", "owner or group is required")
+    if owner and owner not in _passwd():
+        raise HelperError("helper.not_found", f"user {owner}")
+    if group and group not in _groups():
+        raise HelperError("helper.not_found", f"group {group}")
+    spec = (owner or "") + (f":{group}" if group else "")
+    return [Step([BIN["chown"], "-h"] + (["-R"] if rec else []) + ["--", spec, path])]
+
+
+def plan_perm_acl(p: dict) -> list[Step]:
+    rec = _bool(p, "recursive")
+    path = check_path(p.get("path"), recursive=rec)
+    op = p.get("op")
+    default = _bool(p, "default")
+    if default and not os.path.isdir(path):
+        raise HelperError("helper.invalid", "default ACL needs a directory")
+    argv = [BIN["setfacl"]] + (["-R"] if rec else []) + (["-d"] if default else [])
+    if op == "clear":
+        argv += ["-k"] if default else ["-b"]
+        return [Step(argv + ["--", path])]
+    entry = _str(p, "entry", max_len=80)
+    m = ACL_RE.match(entry)
+    if not m:
+        raise HelperError("helper.invalid", "ACL entry like u:alice:rwx")
+    kind, who, perms = m.group(1)[0], m.group(2), m.group(3)
+    if who:
+        if kind == "u" and who not in _passwd():
+            raise HelperError("helper.not_found", f"user {who}")
+        if kind == "g" and who not in _groups():
+            raise HelperError("helper.not_found", f"group {who}")
+        if kind in "mo":
+            raise HelperError("helper.invalid", "mask/other entries take no name")
+    if op == "set":
+        if perms is None:
+            raise HelperError("helper.invalid", "permissions are required (e.g. :rwx)")
+        argv += ["-m", entry]
+    elif op == "remove":
+        if not who:
+            raise HelperError("helper.invalid", "only named user/group entries can be removed")
+        argv += ["-x", f"{kind}:{who}"]
+    else:
+        raise HelperError("helper.invalid", "op must be set, remove or clear")
+    return [Step(argv + ["--", path])]
+
+
+# ================================================================ 프로세스
+def _ancestors() -> set[int]:
+    """helper 를 부른 sudo 와 LAC 서버 프로세스 (자기 자신을 종료하지 않도록)."""
+    pids, pid = set(), os.getpid()
+    for _ in range(4):
+        pids.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+        if pid <= 1:
+            break
+    return pids
+
+
+def plan_proc_kill(p: dict) -> list[Step]:
+    pid = p.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 2:
+        raise HelperError("helper.protected" if isinstance(pid, int) and 0 < pid <= 2 else "helper.invalid",
+                          f"pid {pid}")
+    sig = p.get("signal", "TERM")
+    if sig not in SIGNALS:
+        raise HelperError("helper.invalid", f"signal {sig}")
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+    except OSError:
+        raise HelperError("helper.not_found", f"pid {pid}")
+    ppid, flags = int(fields[1]), int(fields[6])
+    if ppid == 2 or flags & 0x00200000:  # PF_KTHREAD
+        raise HelperError("helper.protected", f"kernel thread {pid}")
+    if pid in _ancestors():
+        raise HelperError("helper.protected", f"LAC process {pid}")
+    return [Step(["kill", f"-{sig}", str(pid)], func=lambda: os.kill(pid, SIGNALS[sig]))]
+
+
+def plan_proc_sockets(p: dict) -> list[Step]:
+    return [Step([BIN["ss"], "-H", "-tunap"])]
+
+
+# ================================================================ 서비스
+def _unit_state(unit: str) -> dict:
+    cp = subprocess.run([BIN["systemctl"], "show", unit, "-p", "LoadState,UnitFileState,CanStart,CanStop"],
+                        capture_output=True, text=True, timeout=10, env=ENV)
+    return dict(l.split("=", 1) for l in cp.stdout.splitlines() if "=" in l)
+
+
+def plan_svc_action(p: dict) -> list[Step]:
+    unit = _str(p, "unit", max_len=128)
+    if not unit.endswith(".service"):
+        unit += ".service"
+    if not UNIT_RE.match(unit) or unit.endswith("@.service"):
+        raise HelperError("helper.invalid", f"unit {unit}")
+    op = p.get("op")
+    if op not in ("start", "stop", "restart", "reload", "enable", "disable"):
+        raise HelperError("helper.invalid", f"op {op}")
+    st = _unit_state(unit)
+    if st.get("LoadState") != "loaded":
+        raise HelperError("helper.not_found", f"{unit} ({st.get('LoadState', '?')})")
+    if op in ("stop", "disable") and unit in PROTECTED_UNITS:
+        raise HelperError("helper.protected", unit)
+    if op in ("enable", "disable") and st.get("UnitFileState") in ("static", "generated", "transient",
+                                                                    "indirect", "alias"):
+        raise HelperError("helper.invalid", f"{unit} is {st.get('UnitFileState')}")
+    return [Step([BIN["systemctl"], op, "--", unit])]
+
+
+# ================================================================ 네트워크
+def _iface(p: dict) -> str:
+    name = _str(p, "ifname", max_len=15)
+    if not IFNAME_RE.match(name) or not os.path.exists(f"/sys/class/net/{name}"):
+        raise HelperError("helper.not_found", f"interface {name}")
+    if name == "lo":
+        raise HelperError("helper.protected", "lo")
+    return name
+
+
+def _default_route_ifaces() -> set[str]:
+    cp = subprocess.run([BIN["ip"], "-j", "route", "show", "default"], capture_output=True,
+                        text=True, timeout=10, env=ENV)
+    try:
+        return {r.get("dev") for r in json.loads(cp.stdout or "[]")}
+    except ValueError:
+        return set()
+
+
+def _nm_connection(ifname: str) -> str | None:
+    """인터페이스에 연결된 NetworkManager 연결의 UUID (이름은 로케일에 따라 깨질 수 있어 쓰지 않음)."""
+    if not os.path.exists(BIN["nmcli"]):
+        return None
+    cp = subprocess.run([BIN["nmcli"], "-g", "GENERAL.CON-UUID", "device", "show", ifname],
+                        capture_output=True, text=True, timeout=10, env=ENV)
+    uuid = cp.stdout.strip()
+    return uuid if cp.returncode == 0 and re.match(r"^[0-9a-f-]{36}$", uuid) else None
+
+
+def plan_net_link(p: dict) -> list[Step]:
+    name = _iface(p)
+    state = p.get("state")
+    if state not in ("up", "down"):
+        raise HelperError("helper.invalid", f"state {state}")
+    if state == "down" and name in _default_route_ifaces():
+        raise HelperError("helper.protected", f"{name} carries the default route")
+    return [Step([BIN["ip"], "link", "set", "dev", name, state])]
+
+
+def plan_net_config(p: dict) -> list[Step]:
+    name = _iface(p)
+    if p.get("confirm") != name:
+        raise HelperError("helper.confirm_required", name)
+    uuid = _nm_connection(name)
+    if not uuid:
+        raise HelperError("helper.unsupported", f"{name} is not managed by NetworkManager")
+    method = p.get("method")
+    if method not in ("auto", "manual", "dns_only"):
+        raise HelperError("helper.invalid", f"method {method}")
+    args = []
+    if method == "manual":
+        try:
+            iface = ipaddress.IPv4Interface(_str(p, "address", max_len=43))
+            gw = _str(p, "gateway", required=False, max_len=15)
+            gw_ip = ipaddress.IPv4Address(gw) if gw else None
+        except ValueError as exc:
+            raise HelperError("helper.invalid", str(exc))
+        if iface.network.prefixlen in (0, 32) or iface.ip in (iface.network.network_address,
+                                                              iface.network.broadcast_address):
+            raise HelperError("helper.invalid", f"address {iface}")
+        if gw_ip and gw_ip not in iface.network:
+            raise HelperError("helper.invalid", f"gateway {gw_ip} is outside {iface.network}")
+        args += ["ipv4.method", "manual", "ipv4.addresses", str(iface),
+                 "ipv4.gateway", str(gw_ip) if gw_ip else ""]
+    elif method == "auto":
+        args += ["ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", ""]
+    dns = p.get("dns")
+    if dns is not None:
+        if not isinstance(dns, list) or len(dns) > 3:
+            raise HelperError("helper.invalid", "dns: up to 3 addresses")
+        try:
+            servers = [str(ipaddress.ip_address(d)) for d in dns]
+        except (ValueError, TypeError) as exc:
+            raise HelperError("helper.invalid", str(exc))
+        args += ["ipv4.dns", " ".join(servers), "ipv4.ignore-auto-dns", "yes" if servers else "no"]
+    if not args:
+        raise HelperError("helper.invalid", "nothing to change")
+    return [Step([BIN["nmcli"], "connection", "modify", uuid] + args),
+            Step([BIN["nmcli"], "connection", "up", uuid])]
+
+
+# ================================================================ 방화벽 (UFW)
+UFW_ACTIONS = ("allow", "deny", "reject", "limit")
+PORT_RE = re.compile(r"^\d{1,5}(:\d{1,5})?$")
+KNOWN_SERVICE_PORTS = {"ssh": [22], "openssh": [22]}
+
+
+def _ufw(*args) -> str:
+    cp = subprocess.run([BIN["ufw"], *args], capture_output=True, text=True, timeout=30, env=ENV)
+    if cp.returncode != 0:
+        raise HelperError("helper.failed", f"ufw {' '.join(args)}: {(cp.stderr or cp.stdout).strip()[:300]}")
+    return cp.stdout
+
+
+def ssh_ports() -> list[int]:
+    """sshd 가 실제로 쓰는 포트 (sshd -T). 알 수 없으면 22."""
+    ports = []
+    if os.path.exists(BIN["sshd"]):
+        cp = subprocess.run([BIN["sshd"], "-T"], capture_output=True, text=True, timeout=10, env=ENV)
+        ports = [int(l.split()[1]) for l in cp.stdout.splitlines() if l.startswith("port ") and l.split()[1].isdigit()]
+    return sorted(set(ports)) or [22]
+
+
+def added_rules() -> list[str]:
+    """ufw show added: 사용자 규칙을 'allow 22/tcp' 같은 문장으로 (방화벽이 꺼져 있어도 나옴)."""
+    out = []
+    for line in _ufw("show", "added").splitlines():
+        line = line.strip()
+        if line.startswith("ufw "):
+            out.append(line[4:])
+    return out
+
+
+def _port_set(spec: str) -> set[int] | None:
+    """'22', '22/tcp', '80,443/tcp', '1000:2000/udp', 'ssh', 'OpenSSH' → 포트 집합. 알 수 없으면 None."""
+    spec = spec.split("/")[0]
+    if spec.lower() in KNOWN_SERVICE_PORTS:
+        return set(KNOWN_SERVICE_PORTS[spec.lower()])
+    ports: set[int] = set()
+    for part in spec.split(","):
+        if re.match(r"^\d+:\d+$", part):
+            a, b = map(int, part.split(":"))
+            ports.update(range(a, b + 1))
+        elif part.isdigit():
+            ports.add(int(part))
+        else:
+            return None
+    return ports
+
+
+def parse_rule(rule: str) -> dict:
+    """'allow 22/tcp' / 'deny from 1.2.3.4 to any port 22 proto tcp' 등을 단순 구조로."""
+    import shlex
+    try:
+        tok = shlex.split(rule)
+    except ValueError:
+        tok = rule.split()
+    r = {"action": None, "direction": "in", "from": "any", "ports": None, "raw": rule}
+    i = 0
+    if tok and tok[0] in UFW_ACTIONS:
+        r["action"] = tok[0]
+        i = 1
+    if i < len(tok) and tok[i] in ("in", "out"):
+        r["direction"] = tok[i]
+        i += 1
+    rest = tok[i:]
+    if "comment" in rest:
+        rest = rest[:rest.index("comment")]
+    if rest and rest[0] not in ("from", "to", "proto", "on"):  # 간단 문법: allow 22/tcp
+        r["ports"] = _port_set(rest[0])
+        return r
+    j = 0
+    while j < len(rest):
+        if rest[j] == "from" and j + 1 < len(rest):
+            r["from"] = rest[j + 1]
+        if rest[j] == "port" and j + 1 < len(rest):
+            r["ports"] = _port_set(rest[j + 1])
+        if rest[j] == "app" and j + 1 < len(rest):
+            r["ports"] = _port_set(rest[j + 1])
+        j += 1
+    if r["ports"] is None and "port" not in rest and "app" not in rest:
+        r["ports"] = "all"
+    return r
+
+
+def _opens_ssh(rule: dict, ssh: list[int]) -> bool:
+    """누구에게서나(from any) SSH 포트로 들어오는 연결을 허용하는 규칙인지."""
+    if rule["action"] not in ("allow", "limit") or rule["direction"] != "in":
+        return False
+    if rule["from"] not in ("any", "0.0.0.0/0", "::/0"):
+        return False
+    return rule["ports"] == "all" or (isinstance(rule["ports"], set) and all(p in rule["ports"] for p in ssh))
+
+
+def _ufw_active() -> bool:
+    return _ufw("status").strip().startswith("Status: active")
+
+
+def _ufw_status() -> dict:
+    ssh = ssh_ports()
+    rules = added_rules()
+    return {"verbose": _ufw("status", "verbose"), "numbered": _ufw("status", "numbered"),
+            "rules": [{"rule": r, "opens_ssh": _opens_ssh(parse_rule(r), ssh)} for r in rules],
+            "ssh_ports": ssh}
+
+
+def plan_ufw_status(p: dict) -> list[Step]:
+    return [Step([BIN["ufw"], "status", "verbose"], func=_ufw_status)]
+
+
+def plan_ufw_rule_add(p: dict) -> list[Step]:
+    action = p.get("action")
+    if action not in UFW_ACTIONS:
+        raise HelperError("helper.invalid", f"action {action}")
+    port = _str(p, "port", max_len=11)
+    if not PORT_RE.match(port):
+        raise HelperError("helper.invalid", "port like 8080 or 6000:6010")
+    lo, _, hi = port.partition(":")
+    lo, hi = int(lo), int(hi or lo)
+    if not (1 <= lo <= hi <= 65535):
+        raise HelperError("helper.invalid", f"port {port}")
+    proto = p.get("proto", "tcp")
+    if proto not in ("tcp", "udp", "any"):
+        raise HelperError("helper.invalid", f"proto {proto}")
+    if proto == "any" and lo != hi:
+        raise HelperError("helper.invalid", "port ranges need tcp or udp")
+    src = _str(p, "from", required=False, max_len=43) or "any"
+    if src != "any":
+        try:
+            src = str(ipaddress.ip_network(src, strict=False))
+        except ValueError:
+            raise HelperError("helper.invalid", f"from {src}")
+    if action in ("deny", "reject") and any(lo <= s <= hi for s in ssh_ports()):
+        raise HelperError("helper.protected", f"blocking the SSH port ({','.join(map(str, ssh_ports()))})")
+    argv = [BIN["ufw"], action, "in"]
+    if proto != "any":
+        argv += ["proto", proto]
+    argv += ["from", src, "to", "any", "port", port]
+    return [Step(argv)]
+
+
+def plan_ufw_rule_delete(p: dict) -> list[Step]:
+    import shlex
+    rule = _str(p, "rule", max_len=300)
+    current = added_rules()
+    if rule not in current:  # 화면에서 본 규칙이 지금도 그대로 있을 때만
+        raise HelperError("helper.conflict", "the rule list changed; reload and try again")
+    ssh = ssh_ports()
+    if _opens_ssh(parse_rule(rule), ssh) and _ufw_active():
+        others = [r for r in current if r != rule and _opens_ssh(parse_rule(r), ssh)]
+        if not others:
+            raise HelperError("helper.protected", "this is the last rule allowing SSH")
+    return [Step([BIN["ufw"], "delete", *shlex.split(rule)])]
+
+
+def plan_ufw_enable(p: dict) -> list[Step]:
+    ssh = ssh_ports()
+    if not any(_opens_ssh(parse_rule(r), ssh) for r in added_rules()):
+        raise HelperError("helper.protected", "add a rule allowing SSH before enabling the firewall")
+    return [Step([BIN["ufw"], "--force", "enable"])]
+
+
+def plan_ufw_disable(p: dict) -> list[Step]:
+    return [Step([BIN["ufw"], "disable"])]
+
+
+# ================================================================ 패키지 (APT)
+PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,99}(:[a-z0-9]+)?$")
+PROTECTED_PACKAGES = {
+    "python3", "python3-minimal", "python3-flask", "python3-werkzeug", "python3-jinja2", "sudo",
+    "openssh-server", "openssh-client", "network-manager", "netplan.io", "ufw", "systemd", "systemd-sysv",
+    "cron", "apt", "dpkg", "acl", "iproute2", "passwd", "login", "util-linux", "mount", "grub-efi-amd64-signed",
+    "shim-signed", "linux-generic", "linux-image-generic", "init", "libpam-modules", "procps",
+}
+APT_ENV = {**ENV, "DEBIAN_FRONTEND": "noninteractive"}
+APT_OPTS = ["-y", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+JOB_PREFIX = "lac-pkg-"
+
+
+def protected_packages() -> set[str]:
+    """필수(Essential)·required·important 패키지 + 지정 목록 + 실행 중인 커널."""
+    prot = set(PROTECTED_PACKAGES)
+    rel = os.uname().release
+    prot.update({f"linux-image-{rel}", f"linux-modules-{rel}", f"linux-modules-extra-{rel}"})
+    cp = subprocess.run(["/usr/bin/dpkg-query", "-W", "-f", "${Package}\t${Essential}\t${Priority}\n"],
+                        capture_output=True, text=True, timeout=30, env=ENV)
+    for line in cp.stdout.splitlines():
+        p = line.split("\t")
+        if len(p) == 3 and (p[1] == "yes" or p[2] in ("required", "important")):
+            prot.add(p[0])
+    return prot
+
+
+def simulate(op: str, pkgs: list[str]) -> dict:
+    """apt-get -s 결과: 설치·업그레이드·삭제될 패키지."""
+    argv = ["/usr/bin/apt-get", "-s"]
+    if op == "install":
+        argv += ["install", "--", *pkgs]
+    elif op in ("remove", "purge"):
+        argv += ([op] if op == "remove" else ["purge"]) + ["--", *pkgs]
+    elif op == "upgrade":
+        argv += ["install", "--only-upgrade", "--", *pkgs] if pkgs else ["upgrade"]
+    cp = subprocess.run(argv, capture_output=True, text=True, timeout=120, env=APT_ENV)
+    inst, remv = [], []
+    for line in cp.stdout.splitlines():
+        m = re.match(r"^(Inst|Remv|Purg) (\S+)(?: \[([^\]]+)\])?(?: \((\S+))?", line)
+        if m:
+            entry = {"name": m.group(2), "old": m.group(3), "new": m.group(4)}
+            (inst if m.group(1) == "Inst" else remv).append(entry)
+    return {"ok": cp.returncode == 0, "install": inst, "remove": remv,
+            "error": None if cp.returncode == 0 else (cp.stderr or cp.stdout).strip()[-500:]}
+
+
+def _running_jobs() -> list[str]:
+    cp = subprocess.run([BIN["systemctl"], "list-units", f"{JOB_PREFIX}*", "--all", "--no-legend", "--plain"],
+                        capture_output=True, text=True, timeout=10, env=ENV)
+    return [l.split()[0] for l in cp.stdout.splitlines() if l.split() and l.split()[2] in ("active", "activating")
+            and l.split()[3] in ("running", "start")]
+
+
+def _cleanup_jobs() -> None:
+    """끝난 이전 작업 유닛을 정리 (가장 최근 것은 결과 확인용으로 남김)."""
+    cp = subprocess.run([BIN["systemctl"], "list-units", f"{JOB_PREFIX}*", "--all", "--no-legend", "--plain"],
+                        capture_output=True, text=True, timeout=10, env=ENV)
+    done = sorted(l.split()[0] for l in cp.stdout.splitlines() if l.split() and l.split()[3] in ("exited", "failed", "dead"))
+    for unit in done[:-1]:
+        subprocess.run([BIN["systemctl"], "stop", unit], capture_output=True, timeout=10, env=ENV)
+        subprocess.run([BIN["systemctl"], "reset-failed", unit], capture_output=True, timeout=10, env=ENV)
+
+
+def plan_pkg_job(p: dict) -> list[Step]:
+    import time as _t
+    op = p.get("op")
+    if op not in ("install", "remove", "purge", "upgrade", "update"):
+        raise HelperError("helper.invalid", f"op {op}")
+    pkgs = p.get("packages") or []
+    if not isinstance(pkgs, list) or len(pkgs) > 50 or not all(isinstance(x, str) and PKG_RE.match(x) for x in pkgs):
+        raise HelperError("helper.invalid", "packages")
+    if op in ("install", "remove", "purge") and not pkgs:
+        raise HelperError("helper.invalid", "packages are required")
+    if op == "update" and pkgs:
+        raise HelperError("helper.invalid", "update takes no packages")
+    if _running_jobs():
+        raise HelperError("helper.busy", "another package job is running")
+    if op != "update":
+        sim = simulate(op, pkgs)
+        if not sim["ok"]:
+            raise HelperError("helper.failed", sim["error"] or "apt-get simulation failed")
+        prot = protected_packages()
+        hit = sorted({r["name"].split(":")[0] for r in sim["remove"]} & prot)
+        if hit:
+            raise HelperError("helper.protected", "would remove protected packages: " + ", ".join(hit[:10]))
+    if op == "install":
+        cmd = ["/usr/bin/apt-get", *APT_OPTS, "install", "--", *pkgs]
+    elif op in ("remove", "purge"):
+        cmd = ["/usr/bin/apt-get", *APT_OPTS, op, "--", *pkgs]
+    elif op == "upgrade":
+        cmd = ["/usr/bin/apt-get", *APT_OPTS] + (["install", "--only-upgrade", "--", *pkgs] if pkgs else ["upgrade"])
+    else:
+        cmd = ["/usr/bin/apt-get", "update"]
+    unit = f"{JOB_PREFIX}{int(_t.time())}"
+    argv = [BIN["systemd-run"], f"--unit={unit}", "--description=LAC package job",
+            "--property=RemainAfterExit=yes", "--setenv=DEBIAN_FRONTEND=noninteractive",
+            "--setenv=LC_ALL=C", "--", *cmd]
+    return [Step(["cleanup", f"{JOB_PREFIX}*"], func=_cleanup_jobs),
+            Step(argv, func=None), Step(["job", unit], func=lambda: {"unit": unit})]
+
+
+# ================================================================ 예약 작업 (cron)
+CRON_DIR = "/var/spool/cron/crontabs"
+CRON_KEYWORDS = ("@reboot", "@yearly", "@annually", "@monthly", "@weekly", "@daily", "@midnight", "@hourly")
+_CRON_ATOM = r"(?:\*|\d{1,2}|[A-Za-z]{3})"
+CRON_FIELD = re.compile(rf"^{_CRON_ATOM}(?:-{_CRON_ATOM})?(?:/\d{{1,2}})?(?:,{_CRON_ATOM}(?:-{_CRON_ATOM})?(?:/\d{{1,2}})?)*$")
+ENV_LINE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
+
+
+def _sha(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _read(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(256 * 1024)
+    except OSError:
+        return None
+
+
+def strip_cron_header(text: str) -> str:
+    """crontab 명령이 저장 파일 맨 앞에 넣는 3줄 머리말을 뗀다 (crontab -l 과 같은 결과).
+    예전 버전이 머리말을 내용으로 다시 저장해 겹친 경우도 모두 뗀다."""
+    lines = text.split("\n")
+    while (len(lines) >= 3 and lines[0].startswith("# DO NOT EDIT THIS FILE")
+           and lines[1].startswith("# (") and lines[2].startswith("# (Cron version")):
+        lines = lines[3:]
+    return "\n".join(lines)
+
+
+def _user_crontab(user: str) -> str | None:
+    text = _read(os.path.join(CRON_DIR, user))
+    return strip_cron_header(text) if text is not None else None
+
+
+def _cron_list() -> dict:
+    users = {}
+    for name in sorted(os.listdir(CRON_DIR)) if os.path.isdir(CRON_DIR) else []:
+        text = _user_crontab(name)
+        if text is not None:
+            users[name] = {"content": text, "hash": _sha(text)}
+    system = {}
+    for path in ["/etc/crontab"] + sorted(os.path.join("/etc/cron.d", n) for n in
+                                           (os.listdir("/etc/cron.d") if os.path.isdir("/etc/cron.d") else [])
+                                           if not n.startswith(".")):
+        text = _read(path)
+        if text is not None:
+            system[path] = text
+    return {"users": users, "system": system}
+
+
+def plan_cron_list(p: dict) -> list[Step]:
+    return [Step(["read", CRON_DIR], func=_cron_list)]
+
+
+def check_cron_line(line: str) -> None:
+    s = line.strip()
+    if not s or s.startswith("#") or ENV_LINE.match(s):
+        return
+    parts = s.split()
+    if parts[0].startswith("@"):
+        if parts[0] not in CRON_KEYWORDS or len(parts) < 2:
+            raise HelperError("helper.invalid", f"cron line: {s[:80]}")
+        return
+    if len(parts) < 6 or not all(CRON_FIELD.match(f) for f in parts[:5]):
+        raise HelperError("helper.invalid", f"cron line: {s[:80]}")
+
+
+def plan_cron_save(p: dict) -> list[Step]:
+    user = _name(p, "user")
+    users = _passwd()
+    if user not in users:
+        raise HelperError("helper.not_found", f"user {user}")
+    d = _login_defs()
+    if user != "root" and not d["UID_MIN"] <= users[user]["uid"] <= d["UID_MAX"]:
+        raise HelperError("helper.protected", f"system account {user}")
+    content = p.get("content")
+    if not isinstance(content, str) or len(content) > 64 * 1024 or "\x00" in content or "\r" in content:
+        raise HelperError("helper.invalid", "content")
+    content = strip_cron_header(content)
+    lines = content.split("\n")
+    if len(lines) > 1000 or any(len(l) > 1000 for l in lines):
+        raise HelperError("helper.invalid", "too many or too long lines")
+    for l in lines:
+        check_cron_line(l)
+    expected = p.get("expected_hash")
+    current = _user_crontab(user)
+    if (expected or None) != (_sha(current) if current is not None else None):
+        raise HelperError("helper.conflict", "the crontab changed; reload and try again")
+    if not content.strip():
+        if current is None:
+            raise HelperError("helper.invalid", "nothing to change")
+        return [Step([BIN["crontab"], "-u", user, "-r"])]
+    if not content.endswith("\n"):
+        content += "\n"
+    return [Step([BIN["crontab"], "-u", user, "-"], stdin=content)]
+
+
+# ================================================================ 저장소 (마운트)
+MOUNT_ROOTS = ("/mnt", "/media")
+MOUNT_FSTYPES = ("ext2", "ext3", "ext4", "xfs", "btrfs", "vfat", "exfat", "ntfs", "ntfs3", "iso9660", "udf")
+NEVER_UMOUNT = ("/", "/boot", "/boot/efi", "/home", "/usr", "/var", "/snap", "/proc", "/sys", "/dev", "/run")
+
+
+def _mounts() -> list[tuple[str, str]]:
+    """(장치, 마운트 위치) - /proc/self/mountinfo 기준 (공백 등은 \\040 로 인코딩됨)."""
+    out = []
+    with open("/proc/self/mountinfo", encoding="utf-8") as f:
+        for line in f:
+            left, _, right = line.partition(" - ")
+            target = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), left.split()[4])
+            src = right.split()[1] if len(right.split()) > 1 else ""
+            out.append((src, target))
+    return out
+
+
+def _blkid(dev: str) -> dict:
+    cp = subprocess.run([BIN["lsblk"], "-J", "-o", "PATH,TYPE,FSTYPE,MOUNTPOINT", "--nodeps", dev],
+                        capture_output=True, text=True, timeout=10, env=ENV)
+    try:
+        return json.loads(cp.stdout)["blockdevices"][0]
+    except (ValueError, KeyError, IndexError):
+        raise HelperError("helper.not_found", dev)
+
+
+def _mount_target(raw) -> str:
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 256 or any(c in raw for c in "\x00\n\r,"):
+        raise HelperError("helper.invalid", "mount point")
+    norm = os.path.normpath(raw)
+    if not any(norm.startswith(r + "/") for r in MOUNT_ROOTS):
+        raise HelperError("helper.path_denied", f"mount points must be under {', '.join(MOUNT_ROOTS)}")
+    real = os.path.realpath(norm)
+    if real != norm:
+        raise HelperError("helper.path_denied", "mount point must not contain symlinks")
+    return norm
+
+
+def plan_disk_mount(p: dict) -> list[Step]:
+    dev = _str(p, "device", max_len=64)
+    if not re.match(r"^/dev/[A-Za-z0-9/_.-]+$", dev) or ".." in dev:
+        raise HelperError("helper.invalid", f"device {dev}")
+    if not os.path.exists(dev) or not stat.S_ISBLK(os.stat(dev).st_mode):
+        raise HelperError("helper.not_found", dev)
+    info = _blkid(dev)
+    fstype = info.get("fstype")
+    if fstype not in MOUNT_FSTYPES:
+        raise HelperError("helper.invalid", f"filesystem {fstype or 'none'} cannot be mounted here")
+    real_dev = os.path.realpath(dev)
+    if any(os.path.realpath(s) == real_dev for s, _ in _mounts() if s.startswith("/dev/")):
+        raise HelperError("helper.in_use", f"{dev} is already mounted")
+    target = _mount_target(p.get("mountpoint"))
+    if any(t == target for _, t in _mounts()):
+        raise HelperError("helper.in_use", f"{target} is already a mount point")
+    if os.path.exists(target):
+        if not os.path.isdir(target) or os.listdir(target):
+            raise HelperError("helper.invalid", f"{target} must be an empty directory")
+    opts = ["nosuid", "nodev"] + (["ro"] if _bool(p, "readonly") or fstype in ("iso9660", "udf") else [])
+    steps = []
+    if not os.path.exists(target):
+        steps.append(Step(["mkdir", "-p", target], func=lambda: os.makedirs(target, 0o755)))
+    steps.append(Step([BIN["mount"], "-t", fstype, "-o", ",".join(opts), "--", dev, target]))
+    return steps
+
+
+def plan_disk_umount(p: dict) -> list[Step]:
+    target = _str(p, "mountpoint", max_len=256)
+    norm = os.path.normpath(target) if target.startswith("/") else None
+    if not norm or norm in NEVER_UMOUNT or not any(norm.startswith(r + "/") for r in MOUNT_ROOTS):
+        raise HelperError("helper.path_denied", f"only mounts under {', '.join(MOUNT_ROOTS)} can be unmounted")
+    if not any(t == norm for _, t in _mounts()):
+        raise HelperError("helper.not_found", f"{norm} is not mounted")
+    return [Step([BIN["umount"], "--", norm])]
+
+
+# ================================================================ 무결성 (Phase 5)
+HASH_ALGOS = ("md5", "sha1", "sha256", "sha512")
+READ_DENY = ("/proc", "/sys", "/dev", "/run")
+HASH_MAX_SIZE = 4 * 1024 ** 3
+TREE_MAX_FILES = 50000
+
+
+def hash_file(path: str, algos) -> dict:
+    """파일 해시 (여러 알고리즘을 한 번 읽어서 계산). 심볼릭 링크는 따라가지 않는다."""
+    import hashlib
+    hs = {a: hashlib.new(a) for a in algos}
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError(22, "not a regular file")
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            for h in hs.values():
+                h.update(chunk)
+    return {a: h.hexdigest() for a, h in hs.items()}
+
+
+def scan_tree(root: str, algo: str, limit: int = TREE_MAX_FILES, progress=None) -> dict:
+    """디렉터리 아래 모든 항목의 해시·메타데이터. 웹(일반 권한)과 helper(root)가 같은 코드를 쓴다.
+
+    files[상대경로] = {"h": 해시, "s": 크기, "m": 권한(8진수 문자열), "u": uid, "g": gid, "t": mtime}
+                    | {"l": 링크 대상, ...} | {"e": "unreadable"}
+    """
+    files, errors = {}, []
+    truncated = False
+
+    def onerror(exc):
+        rel = os.path.relpath(exc.filename, root) if getattr(exc, "filename", None) else "?"
+        files[rel] = {"e": "unreadable"}
+        errors.append(rel)
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror, followlinks=False):
+        dirnames.sort()
+        names = sorted(filenames) + [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
+        for n in names:
+            if len(files) >= limit:
+                truncated = True
+                break
+            full = os.path.join(dirpath, n)
+            rel = os.path.relpath(full, root)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            meta = {"s": st.st_size, "m": oct(st.st_mode & 0o7777)[2:], "u": st.st_uid, "g": st.st_gid, "t": int(st.st_mtime)}
+            if stat.S_ISLNK(st.st_mode):
+                files[rel] = {"l": os.readlink(full), **meta}
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    files[rel] = {"h": hash_file(full, [algo])[algo], **meta}
+                except OSError:
+                    files[rel] = {"e": "unreadable", **meta}
+                    errors.append(rel)
+            if progress and len(files) % 1000 == 0:
+                progress(len(files))
+        if truncated:
+            break
+    return {"root": root, "algorithm": algo, "files": files, "truncated": truncated, "errors": errors[:200]}
+
+
+def _read_path(raw, *, kind: str) -> str:
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", "path must be absolute")
+    real = os.path.realpath(raw)
+    if any(_under(real, d) for d in READ_DENY):
+        raise HelperError("helper.path_denied", real)
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", real)
+    if kind == "file" and not os.path.isfile(real):
+        raise HelperError("helper.invalid", f"{real} is not a regular file")
+    if kind == "dir" and (not os.path.isdir(real) or real == "/"):
+        raise HelperError("helper.invalid", f"{real} must be a directory other than /")
+    return real
+
+
+def plan_integrity_hash(p: dict) -> list[Step]:
+    path = _read_path(p.get("path"), kind="file")
+    algos = p.get("algorithms") or ["sha256"]
+    if not isinstance(algos, list) or not algos or any(a not in HASH_ALGOS for a in algos):
+        raise HelperError("helper.invalid", "algorithms")
+    st = os.stat(path)
+    if st.st_size > HASH_MAX_SIZE:
+        raise HelperError("helper.invalid", "file is larger than 4 GiB")
+
+    def run():
+        return {"path": path, "size": st.st_size, "mtime": int(st.st_mtime), "hashes": hash_file(path, algos)}
+    return [Step(["hash", *algos, path], func=run)]
+
+
+def plan_integrity_tree(p: dict) -> list[Step]:
+    path = _read_path(p.get("path"), kind="dir")
+    algo = p.get("algorithm", "sha256")
+    if algo not in HASH_ALGOS:
+        raise HelperError("helper.invalid", "algorithm")
+    return [Step(["hash-tree", algo, path], func=lambda: scan_tree(path, algo))]
+
+
+# ================================================================ 암호화 (LUKS)
+CRYPT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+
+
+def _cryptsetup(*args, stdin=None, timeout=30):
+    return subprocess.run([BIN["cryptsetup"], *args], input=stdin, capture_output=True, text=True,
+                          timeout=timeout, env=ENV)
+
+
+def _dm_mappings() -> dict[str, dict]:
+    """device-mapper 매핑: 이름 → {uuid, dm(dm-N), slaves:[/dev/...]} (/sys 에서 읽음)."""
+    out = {}
+    for d in sorted(os.listdir("/sys/block")) if os.path.isdir("/sys/block") else []:
+        if not d.startswith("dm-"):
+            continue
+        base = f"/sys/block/{d}"
+        try:
+            name = open(f"{base}/dm/name").read().strip()
+            uuid = open(f"{base}/dm/uuid").read().strip()
+        except OSError:
+            continue
+        slaves = [os.path.realpath(f"/dev/{s}") for s in sorted(os.listdir(f"{base}/slaves"))] if os.path.isdir(f"{base}/slaves") else []
+        holders = sorted(os.listdir(f"{base}/holders")) if os.path.isdir(f"{base}/holders") else []
+        out[name] = {"uuid": uuid, "dm": d, "slaves": slaves, "holders": holders}
+    return out
+
+
+def parse_luks_dump(text: str) -> dict:
+    info = {"version": None, "cipher": None, "keyslots": [], "uuid": None}
+    m = re.search(r"^Version:\s*(\d+)", text, re.M)
+    info["version"] = int(m.group(1)) if m else None
+    m = re.search(r"^UUID:\s*(\S+)", text, re.M)
+    info["uuid"] = m.group(1) if m else None
+    if info["version"] == 1:
+        name = re.search(r"^Cipher name:\s*(\S+)", text, re.M)
+        mode = re.search(r"^Cipher mode:\s*(\S+)", text, re.M)
+        info["cipher"] = f"{name.group(1)}-{mode.group(1)}" if name and mode else None
+        info["keyslots"] = [int(k) for k in re.findall(r"^Key Slot (\d+): ENABLED", text, re.M)]
+    else:
+        m = re.search(r"^\s+cipher:\s*(\S+)", text, re.M)
+        info["cipher"] = m.group(1) if m else None
+        sec = text.split("Keyslots:", 1)[1].split("Tokens:", 1)[0] if "Keyslots:" in text else ""
+        info["keyslots"] = [int(k) for k in re.findall(r"^\s{2}(\d+): luks2", sec, re.M)]
+    return info
+
+
+def _luks_status() -> dict:
+    cp = subprocess.run([BIN["lsblk"], "-J", "-o", "PATH,FSTYPE"], capture_output=True, text=True, timeout=10, env=ENV)
+    devs = []
+
+    def walk(nodes):
+        for n in nodes:
+            if n.get("fstype") == "crypto_LUKS":
+                devs.append(n["path"])
+            walk(n.get("children") or [])
+    walk(json.loads(cp.stdout or "{}").get("blockdevices", []))
+    out = {}
+    for d in sorted(set(devs)):
+        r = _cryptsetup("luksDump", d)
+        out[d] = {"dump": r.stdout if r.returncode == 0 else "", "error": r.stderr.strip()[:300] if r.returncode else None,
+                  **parse_luks_dump(r.stdout)}
+    return {"devices": out, "cryptsetup": os.path.exists(BIN["cryptsetup"])}
+
+
+def plan_crypt_status(p: dict) -> list[Step]:
+    if not os.path.exists(BIN["cryptsetup"]):
+        raise HelperError("helper.unsupported", "cryptsetup is not installed")
+    return [Step(["cryptsetup", "luksDump", "<LUKS devices>"], func=_luks_status)]
+
+
+def _secret(p: dict, key: str) -> str:
+    v = p.get(key)
+    if not isinstance(v, str) or not v or len(v) > 512 or any(c in v for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", key)
+    return v
+
+
+def plan_crypt_open(p: dict) -> list[Step]:
+    if not os.path.exists(BIN["cryptsetup"]):
+        raise HelperError("helper.unsupported", "cryptsetup is not installed")
+    dev = _str(p, "device", max_len=64)
+    if not re.match(r"^/dev/[A-Za-z0-9/_.-]+$", dev) or ".." in dev:
+        raise HelperError("helper.invalid", f"device {dev}")
+    if not os.path.exists(dev) or not stat.S_ISBLK(os.stat(dev).st_mode):
+        raise HelperError("helper.not_found", dev)
+    if _blkid(dev).get("fstype") != "crypto_LUKS":
+        raise HelperError("helper.invalid", f"{dev} is not a LUKS device")
+    name = _str(p, "name", max_len=32)
+    if not CRYPT_NAME_RE.match(name):
+        raise HelperError("helper.invalid", f"name {name!r}")
+    maps = _dm_mappings()
+    if name in maps or os.path.exists(f"/dev/mapper/{name}"):
+        raise HelperError("helper.exists", f"/dev/mapper/{name}")
+    real = os.path.realpath(dev)
+    if any(real in m["slaves"] for m in maps.values()):
+        raise HelperError("helper.in_use", f"{dev} is already open")
+    pw = _secret(p, "passphrase")
+    argv = [BIN["cryptsetup"], "open", "--type", "luks", "--tries", "1"] + (["--readonly"] if _bool(p, "readonly") else []) + [dev, name]
+    # 종료 코드 2 = 암호가 맞는 키 슬롯 없음
+    return [Step(argv, stdin=pw + "\n", errors={2: "helper.bad_secret"})]
+
+
+def plan_crypt_close(p: dict) -> list[Step]:
+    name = _str(p, "name", max_len=32)
+    if not CRYPT_NAME_RE.match(name):
+        raise HelperError("helper.invalid", f"name {name!r}")
+    m = _dm_mappings().get(name)
+    if not m:
+        raise HelperError("helper.not_found", f"/dev/mapper/{name}")
+    if not m["uuid"].startswith("CRYPT-"):
+        raise HelperError("helper.protected", f"{name} is not a dm-crypt mapping")
+    dm_paths = {f"/dev/mapper/{name}", f"/dev/{m['dm']}"}
+    if any(os.path.realpath(s) in dm_paths or s in dm_paths for s, _ in _mounts()):
+        raise HelperError("helper.in_use", f"{name} is mounted")
+    swaps = _read("/proc/swaps") or ""
+    if m["holders"] or any(p_ in swaps for p_ in dm_paths):
+        raise HelperError("helper.in_use", f"{name} is used by {', '.join(m['holders']) or 'swap'}")
+    return [Step([BIN["cryptsetup"], "close", name])]
+
+
+# ================================================================ 백업
+BACKUP_CONF = "/etc/lac/backup.d"
+BACKUP_ROOT = "/var/backups/lac"
+BACKUP_CRON = "/etc/cron.d/lac-backup"
+BACKUP_HISTORY = BACKUP_ROOT + "/history.jsonl"
+HELPER_SELF = "/usr/local/libexec/lac/lac-helper"
+PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+BACKUP_FORMATS = {"tar.gz": "--gzip", "tar.xz": "--xz", "tar.zst": "--zstd"}
+BACKUP_SRC_DENY = ("/proc", "/sys", "/dev", "/run", BACKUP_ROOT)
+BACKUP_DEST_ROOTS = (BACKUP_ROOT, "/mnt", "/media")
+RESTORE_ROOTS = (BACKUP_ROOT + "/restore", "/srv", "/mnt", "/media", "/home")
+BACKUP_JOB_PREFIX = "lac-bk-"
+SCHEDULE_KEYWORDS = ("@hourly", "@daily", "@midnight", "@weekly", "@monthly", "@yearly", "@annually")
+
+
+def archive_re(name: str):
+    return re.compile(rf"^{re.escape(name)}-\d{{8}}-\d{{6}}\.tar\.(gz|xz|zst)$")
+
+
+def _profiles() -> dict[str, dict]:
+    out = {}
+    for f in sorted(os.listdir(BACKUP_CONF)) if os.path.isdir(BACKUP_CONF) else []:
+        if f.endswith(".json") and PROFILE_RE.match(f[:-5]):
+            try:
+                out[f[:-5]] = json.loads(_read(os.path.join(BACKUP_CONF, f)) or "{}")
+            except ValueError:
+                continue
+    return out
+
+
+def _no_symlink_path(norm: str) -> None:
+    """존재하는 가장 가까운 상위까지 realpath 가 같아야 한다 (심볼릭 링크 우회 차단)."""
+    p = norm
+    while not os.path.lexists(p):
+        p = os.path.dirname(p)
+    if os.path.realpath(p) != p:
+        raise HelperError("helper.path_denied", f"{norm} must not contain symlinks")
+
+
+def _abs_norm(raw, key: str) -> str:
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 1024 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", f"{key} must be an absolute path")
+    return os.path.normpath(raw)
+
+
+def check_backup_profile(p: dict) -> dict:
+    name = _str(p, "name", max_len=32)
+    if not PROFILE_RE.match(name):
+        raise HelperError("helper.invalid", f"name {name!r}")
+    srcs = p.get("sources")
+    if not isinstance(srcs, list) or not 1 <= len(srcs) <= 20:
+        raise HelperError("helper.invalid", "sources: 1-20 paths")
+    sources = []
+    for raw in srcs:
+        real = os.path.realpath(_abs_norm(raw, "source"))
+        if real == "/" or any(_under(real, d) for d in BACKUP_SRC_DENY):
+            raise HelperError("helper.path_denied", f"cannot back up {real}")
+        if not os.path.exists(real):
+            raise HelperError("helper.not_found", real)
+        if real not in sources:
+            sources.append(real)
+    dest = _abs_norm(p.get("dest") or f"{BACKUP_ROOT}/{name}", "dest")
+    if not any(_under(dest, r) for r in BACKUP_DEST_ROOTS) or dest in ("/mnt", "/media"):
+        raise HelperError("helper.path_denied", f"backups must be stored under {', '.join(BACKUP_DEST_ROOTS)}")
+    _no_symlink_path(dest)
+    if any(_under(s, dest) for s in sources):
+        raise HelperError("helper.invalid", "the destination must not contain a source")
+    fmt = p.get("format", "tar.gz")
+    if fmt not in BACKUP_FORMATS:
+        raise HelperError("helper.invalid", "format")
+    keep = p.get("keep", 7)
+    if not isinstance(keep, int) or isinstance(keep, bool) or not 1 <= keep <= 100:
+        raise HelperError("helper.invalid", "keep: 1-100")
+    sched = (p.get("schedule") or "").strip()
+    if sched:
+        parts = sched.split()
+        ok = (len(parts) == 1 and parts[0] in SCHEDULE_KEYWORDS) or (len(parts) == 5 and all(CRON_FIELD.match(x) for x in parts))
+        if not ok:
+            raise HelperError("helper.invalid", f"schedule {sched!r}")
+    excludes = p.get("excludes") or []
+    if not isinstance(excludes, list) or len(excludes) > 20 or not all(
+            isinstance(e, str) and 0 < len(e) <= 200 and not any(c in e for c in "\x00\n\r") for e in excludes):
+        raise HelperError("helper.invalid", "excludes")
+    return {"name": name, "sources": sources, "dest": dest, "format": fmt, "keep": keep,
+            "schedule": sched, "excludes": excludes}
+
+
+def _cron_text(profiles: dict) -> str | None:
+    lines = [f"{pr['schedule']} root {HELPER_SELF} backup.exec {n} >/dev/null 2>&1"
+             for n, pr in sorted(profiles.items()) if pr.get("schedule")]
+    if not lines:
+        return None
+    return ("# LAC 백업 예약 - LAC 가 관리하는 파일입니다. 직접 수정하지 마세요.\n"
+            "SHELL=/bin/sh\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\n" + "\n".join(lines) + "\n")
+
+
+def _write_root_file(path: str, text: str, mode: int) -> None:
+    tmp = f"{os.path.dirname(path)}/.{os.path.basename(path)}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def _sync_cron(profiles: dict) -> None:
+    text = _cron_text(profiles)
+    if text is None:
+        if os.path.exists(BACKUP_CRON):
+            os.remove(BACKUP_CRON)
+    else:
+        _write_root_file(BACKUP_CRON, text, 0o644)
+
+
+def _archives(prof: dict) -> list[dict]:
+    rx = archive_re(prof["name"])
+    out = []
+    d = prof["dest"]
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if rx.match(f):
+            st = os.stat(os.path.join(d, f))
+            out.append({"file": f, "size": st.st_size, "mtime": int(st.st_mtime)})
+    return out
+
+
+def _history(limit=300) -> list[dict]:
+    text = _read(BACKUP_HISTORY) or ""
+    rows = []
+    for line in text.splitlines()[-limit:]:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows
+
+
+def plan_backup_list(p: dict) -> list[Step]:
+    def run():
+        profs = _profiles()
+        return {"profiles": profs, "archives": {n: _archives(pr) for n, pr in profs.items() if "dest" in pr},
+                "history": _history(), "cron": _read(BACKUP_CRON)}
+    return [Step(["read", BACKUP_CONF, BACKUP_HISTORY], func=run)]
+
+
+def plan_backup_save(p: dict) -> list[Step]:
+    prof = check_backup_profile(p)
+    profs = _profiles()
+    create = _bool(p, "create")
+    if create and prof["name"] in profs:
+        raise HelperError("helper.exists", prof["name"])
+    if not create and prof["name"] not in profs:
+        raise HelperError("helper.not_found", prof["name"])
+    profs[prof["name"]] = prof
+    path = f"{BACKUP_CONF}/{prof['name']}.json"
+
+    def save():
+        os.makedirs(BACKUP_CONF, 0o700, exist_ok=True)
+        os.makedirs(prof["dest"], 0o700, exist_ok=True)
+        _write_root_file(path, json.dumps(prof, ensure_ascii=False, indent=1), 0o600)
+        _sync_cron(profs)
+    return [Step(["write", path, BACKUP_CRON, f"mkdir {prof['dest']}"], func=save)]
+
+
+def _profile(p: dict) -> dict:
+    name = _str(p, "name", max_len=32)
+    if not PROFILE_RE.match(name):
+        raise HelperError("helper.invalid", f"name {name!r}")
+    prof = _profiles().get(name)
+    if not prof:
+        raise HelperError("helper.not_found", name)
+    return prof
+
+
+def plan_backup_delete(p: dict) -> list[Step]:
+    prof = _profile(p)
+    files = [a["file"] for a in _archives(prof)] if _bool(p, "delete_archives") else []
+
+    lock_path = f"{BACKUP_ROOT}/.lock-{prof['name']}"
+
+    def delete():
+        import fcntl
+        lock = None
+        try:
+            lock = open(lock_path)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # 실행 중인 백업이 있으면 지우지 않는다
+        except FileNotFoundError:
+            lock = None
+        except OSError:
+            lock.close()
+            raise HelperError("helper.busy", f"backup {prof['name']} is running")
+        try:
+            os.remove(f"{BACKUP_CONF}/{prof['name']}.json")
+            if lock:
+                os.remove(lock_path)  # 설정을 지우면 잠금 파일도 남기지 않는다
+            profs = _profiles()
+            _sync_cron(profs)
+            for f in files:
+                os.remove(os.path.join(prof["dest"], f))
+            if files and _under(prof["dest"], BACKUP_ROOT) and os.path.isdir(prof["dest"]) and not os.listdir(prof["dest"]):
+                os.rmdir(prof["dest"])
+        finally:
+            if lock:
+                lock.close()
+    show = ["rm", f"{BACKUP_CONF}/{prof['name']}.json"] + ([f"+ {len(files)} archives in {prof['dest']}"] if files else [])
+    return [Step(show, func=delete)]
+
+
+def _units(prefix: str) -> list[tuple[str, str, str]]:
+    cp = subprocess.run([BIN["systemctl"], "list-units", f"{prefix}*", "--all", "--no-legend", "--plain"],
+                        capture_output=True, text=True, timeout=10, env=ENV)
+    return [(l.split()[0], l.split()[2], l.split()[3]) for l in cp.stdout.splitlines() if len(l.split()) >= 4]
+
+
+def _cleanup_units(prefix: str, keep: int = 5) -> None:
+    done = sorted(u for u, _, sub in _units(prefix) if sub in ("exited", "failed", "dead"))
+    for unit in done[:-keep] if keep else done:
+        subprocess.run([BIN["systemctl"], "stop", unit], capture_output=True, timeout=10, env=ENV)
+        subprocess.run([BIN["systemctl"], "reset-failed", unit], capture_output=True, timeout=10, env=ENV)
+
+
+def _job_step(unit: str, cmd: list[str], desc: str) -> list[Step]:
+    argv = [BIN["systemd-run"], f"--unit={unit}", f"--description={desc}",
+            "--property=RemainAfterExit=yes", "--setenv=LC_ALL=C", "--", *cmd]
+    return [Step(["cleanup", f"{BACKUP_JOB_PREFIX}*"], func=lambda: _cleanup_units(BACKUP_JOB_PREFIX)),
+            Step(argv), Step(["job", unit], func=lambda: {"unit": unit})]
+
+
+def plan_backup_run(p: dict) -> list[Step]:
+    import time as _t
+    prof = _profile(p)
+    if any(u.startswith(f"{BACKUP_JOB_PREFIX}{prof['name']}-") and sub in ("running", "start") for u, _, sub in _units(BACKUP_JOB_PREFIX)):
+        raise HelperError("helper.busy", f"backup {prof['name']} is running")
+    unit = f"{BACKUP_JOB_PREFIX}{prof['name']}-{int(_t.time() * 1000)}"  # 밀리초: 연달아 실행해도 이름이 겹치지 않게
+    return _job_step(unit, [HELPER_SELF, "backup.exec", prof["name"]], f"LAC backup {prof['name']}")
+
+
+def _append_history(entry: dict) -> None:
+    os.makedirs(BACKUP_ROOT, 0o700, exist_ok=True)
+    fd = os.open(BACKUP_HISTORY, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def backup_tar_argv(prof: dict, part: str) -> list[str]:
+    argv = ["/usr/bin/tar", "--create", f"--file={part}", BACKUP_FORMATS[prof["format"]], "--directory=/",
+            "--warning=no-file-changed", f"--exclude={prof['dest'].lstrip('/')}"]
+    argv += [f"--exclude={e}" for e in prof.get("excludes", [])]
+    return argv + ["--", *[s.lstrip("/") for s in prof["sources"]]]
+
+
+def _run_backup(name: str) -> dict:
+    import fcntl
+    prof = _profiles().get(name)
+    if not prof:
+        raise HelperError("helper.not_found", name)
+    old_umask = os.umask(0o077)  # 백업 파일·디렉터리는 root 만 읽게
+    try:
+        os.makedirs(BACKUP_ROOT, 0o700, exist_ok=True)
+        os.makedirs(prof["dest"], 0o700, exist_ok=True)
+        with open(f"{BACKUP_ROOT}/.lock-{name}", "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise HelperError("helper.busy", f"backup {name} is running")
+            return _run_backup_locked(name, prof)
+    finally:
+        os.umask(old_umask)
+
+
+def _run_backup_locked(name: str, prof: dict) -> dict:
+    import time as _t
+    t0 = _t.time()
+    ts = _t.strftime("%Y%m%d-%H%M%S", _t.localtime(t0))
+    out = os.path.join(prof["dest"], f"{name}-{ts}.{prof['format']}")
+    part = out + ".part"
+    trigger = "manual" if os.environ.get("INVOCATION_ID") else "schedule"
+    entry = {"ts": int(t0), "name": name, "archive": os.path.basename(out), "trigger": trigger,
+             "sources": prof["sources"], "dest": prof["dest"]}
+    print(f"backup {name}: {' '.join(prof['sources'])} -> {out}", flush=True)
+    cp = subprocess.run(backup_tar_argv(prof, part), capture_output=True, text=True, env=ENV)
+    entry["duration"] = round(_t.time() - t0, 1)
+    if cp.returncode not in (0, 1) or not os.path.exists(part):
+        if os.path.exists(part):
+            os.remove(part)
+        entry.update(status="failed", error=(cp.stderr or "").strip()[-500:])
+        _append_history(entry)
+        print(entry["error"], file=sys.stderr, flush=True)
+        raise HelperError("helper.failed", f"tar exit {cp.returncode}")
+    os.chmod(part, 0o600)
+    os.replace(part, out)
+    entry.update(status="warning" if cp.returncode == 1 or cp.stderr.strip() else "success",
+                 size=os.path.getsize(out), error=cp.stderr.strip()[-500:] or None)
+    removed = []
+    arch = _archives(prof)
+    for a in arch[:max(0, len(arch) - prof["keep"])]:
+        os.remove(os.path.join(prof["dest"], a["file"]))
+        removed.append(a["file"])
+    entry["removed"] = removed
+    _append_history(entry)
+    print(f"done: {entry['status']} {entry['size']} bytes in {entry['duration']}s; removed old: {', '.join(removed) or '-'}", flush=True)
+    return entry
+
+
+def plan_backup_exec(p: dict) -> list[Step]:
+    prof = _profile(p)
+    return [Step(backup_tar_argv(prof, f"{prof['dest']}/{prof['name']}-<time>.{prof['format']}"),
+                 func=lambda: _run_backup(prof["name"]))]
+
+
+def _archive_path(p: dict) -> tuple[dict, str]:
+    prof = _profile(p)
+    f = _str(p, "archive", max_len=128)
+    if not archive_re(prof["name"]).match(f):
+        raise HelperError("helper.invalid", f"archive {f!r}")
+    path = os.path.join(prof["dest"], f)
+    if not os.path.isfile(path):
+        raise HelperError("helper.not_found", path)
+    return prof, path
+
+
+def plan_backup_contents(p: dict) -> list[Step]:
+    _, path = _archive_path(p)
+
+    def run():
+        cp = subprocess.run(["/usr/bin/tar", "--list", "--verbose", "--full-time", f"--file={path}"],
+                            capture_output=True, text=True, timeout=120, env=ENV)
+        if cp.returncode != 0:
+            raise HelperError("helper.failed", cp.stderr.strip()[-300:])
+        lines = cp.stdout.splitlines()
+        return {"archive": path, "total": len(lines), "lines": lines[:5000]}
+    return [Step(["/usr/bin/tar", "--list", f"--file={path}"], func=run)]
+
+
+def plan_backup_restore(p: dict) -> list[Step]:
+    import time as _t
+    prof, path = _archive_path(p)
+    target = _abs_norm(p.get("target"), "target")
+    if not any(_under(target, r) and target != r for r in RESTORE_ROOTS):
+        raise HelperError("helper.path_denied", f"restore under {', '.join(RESTORE_ROOTS)}")
+    if any(target in (h, h + "/") for h in ("/home",)) or re.match(r"^/home/[^/]+$", target):
+        raise HelperError("helper.path_denied", "choose a new directory inside the home directory")
+    _no_symlink_path(target)
+    if os.path.lexists(target) and (not os.path.isdir(target) or os.listdir(target)):
+        raise HelperError("helper.exists", f"{target} must be a new or empty directory")
+    members = p.get("members") or []
+    if not isinstance(members, list) or len(members) > 200 or not all(
+            isinstance(m, str) and m and not m.startswith("/") and ".." not in m.split("/")
+            and not any(c in m for c in "\x00\n\r") and len(m) <= 1024 for m in members):
+        raise HelperError("helper.invalid", "members")
+    unit = f"{BACKUP_JOB_PREFIX}restore-{int(_t.time() * 1000)}"
+    cmd = ["/usr/bin/tar", "--extract", f"--file={path}", f"--directory={target}", "--", *members]
+    return [Step(["mkdir", "-m", "700", target], func=lambda: os.makedirs(target, 0o700, exist_ok=True))] + \
+        _job_step(unit, cmd, f"LAC restore {os.path.basename(path)}")
+
+
+def plan_backup_delete_archive(p: dict) -> list[Step]:
+    _, path = _archive_path(p)
+    return [Step(["rm", "--", path], func=lambda: os.remove(path))]
+
+
+# ================================================================ 실행
+ACTIONS = {
+    "user.create": plan_user_create, "user.delete": plan_user_delete,
+    "user.modify": plan_user_modify, "user.password": plan_user_password,
+    "user.lock": plan_user_lock, "user.unlock": plan_user_unlock, "user.status": plan_user_status,
+    "group.create": plan_group_create, "group.delete": plan_group_delete,
+    "group.modify": plan_group_modify, "group.add_member": plan_group_add_member,
+    "group.remove_member": plan_group_remove_member,
+    "perm.chmod": plan_perm_chmod, "perm.chown": plan_perm_chown, "perm.acl": plan_perm_acl,
+    "proc.kill": plan_proc_kill, "proc.sockets": plan_proc_sockets,
+    "svc.action": plan_svc_action,
+    "net.link": plan_net_link, "net.config": plan_net_config,
+    "ufw.status": plan_ufw_status, "ufw.rule_add": plan_ufw_rule_add, "ufw.rule_delete": plan_ufw_rule_delete,
+    "ufw.enable": plan_ufw_enable, "ufw.disable": plan_ufw_disable,
+    "pkg.job": plan_pkg_job,
+    "cron.list": plan_cron_list, "cron.save": plan_cron_save,
+    "disk.mount": plan_disk_mount, "disk.umount": plan_disk_umount,
+    "integrity.hash": plan_integrity_hash, "integrity.tree": plan_integrity_tree,
+    "crypt.status": plan_crypt_status, "crypt.open": plan_crypt_open, "crypt.close": plan_crypt_close,
+    "backup.list": plan_backup_list, "backup.save": plan_backup_save, "backup.delete": plan_backup_delete,
+    "backup.run": plan_backup_run, "backup.exec": plan_backup_exec, "backup.contents": plan_backup_contents,
+    "backup.restore": plan_backup_restore, "backup.delete_archive": plan_backup_delete_archive,
+}
+
+
+def plan(action: str, params: dict) -> list[Step]:
+    if action not in ACTIONS:
+        raise HelperError("helper.unknown_action", action)
+    if not isinstance(params, dict):
+        raise HelperError("helper.invalid", "params must be an object")
+    return ACTIONS[action](params)
+
+
+def execute(steps: list[Step]) -> dict:
+    done, data, output = [], None, []
+    for s in steps:
+        if s.func:
+            try:
+                data = s.func()
+            except OSError as exc:
+                raise HelperError("helper.failed", f"{' '.join(s.show)}: {exc.strerror}")
+            done.append(s.show)
+            continue
+        try:
+            cp = subprocess.run(s.argv, input=s.stdin, capture_output=True, text=True,
+                                timeout=TIMEOUT, env=ENV, check=False)
+        except subprocess.TimeoutExpired:
+            raise HelperError("helper.timeout", " ".join(s.show))
+        done.append(s.show)
+        if cp.returncode != 0:
+            err = (cp.stderr or cp.stdout).strip()[:500]
+            raise HelperError(s.errors.get(cp.returncode, "helper.failed"), f"{os.path.basename(s.show[0])} exit {cp.returncode}: {err}",
+                              ) from None
+        output.append(cp.stdout)
+    return {"ok": True, "data": data, "output": "".join(output)[-200000:], "commands": done}
+
+
+def main(argv: list[str]) -> int:
+    if os.geteuid() != 0:
+        print(json.dumps({"ok": False, "code": "helper.not_root", "detail": "run via sudo"}))
+        return 2
+    os.umask(0o022)
+    try:
+        if len(argv) == 3 and argv[1] == "backup.exec":
+            # 예약(cron)·백그라운드 작업(systemd-run)에서 호출: lac-helper backup.exec <프로필 이름>
+            result = execute(plan("backup.exec", {"name": argv[2]}))
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        if len(argv) != 2:
+            raise HelperError("helper.invalid", "usage: lac-helper <action> < params.json")
+        raw = sys.stdin.read(MAX_INPUT + 1)
+        if len(raw) > MAX_INPUT:
+            raise HelperError("helper.invalid", "input too large")
+        try:
+            params = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            raise HelperError("helper.invalid", "stdin must be JSON")
+        result = execute(plan(argv[1], params))
+    except HelperError as exc:
+        print(json.dumps({"ok": False, "code": exc.code, "detail": exc.detail}, ensure_ascii=False))
+        return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar">
+    <label>{{ t('scheduler.user') }} <select id="user"></select></label>
+    <span id="add-slot"></span>
+    <label><input id="show-raw" type="checkbox"> {{ t('scheduler.show_raw') }}</label>
+    <button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+  </div>
+  <p class="muted small" id="tab-note"></p>
+  <div class="table-wrap" id="entries-wrap"><table>
+    <thead><tr><th>{{ t('scheduler.col.schedule') }}</th><th>{{ t('scheduler.col.command') }}</th><th>{{ t('scheduler.col.next') }}</th>
+      <th>{{ t('scheduler.col.state') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="entries"></tbody>
+  </table></div>
+  <pre id="raw" class="hidden"></pre>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('scheduler.system') }} <span class="muted small">({{ t('scheduler.system_readonly') }})</span></h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('scheduler.col.file') }}</th><th>{{ t('scheduler.col.schedule') }}</th><th>{{ t('scheduler.user') }}</th>
+      <th>{{ t('scheduler.col.command') }}</th><th>{{ t('scheduler.col.next') }}</th></tr></thead>
+    <tbody id="system"></tbody>
+  </table></div>
+</section>
+
+<section class="card spaced">
+  <h2>{{ t('scheduler.history') }}</h2>
+  <p class="muted small">{{ t('scheduler.history_note') }}</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('logs.col.time') }}</th><th>{{ t('scheduler.user') }}</th><th>{{ t('scheduler.col.command') }}</th></tr></thead>
+    <tbody id="history"></tbody>
+  </table></div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/scheduler.js') }}"></script>{% endblock %}

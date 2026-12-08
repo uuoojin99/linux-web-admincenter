@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<h2 class="section-title">{{ t('network.interfaces') }}</h2>
+<div class="iface-grid" id="ifaces"></div>
+
+<div class="panel-grid">
+  <section class="card">
+    <h2>{{ t('network.gateway') }}</h2>
+    <div id="gateways"></div>
+  </section>
+  <section class="card">
+    <h2>{{ t('network.dns') }}</h2>
+    <div id="dns"></div>
+  </section>
+</div>
+
+<section class="card spaced">
+  <h2>{{ t('network.routes') }}</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>{{ t('network.col.dst') }}</th><th>{{ t('network.col.gateway') }}</th><th>{{ t('network.col.dev') }}</th>
+      <th>{{ t('network.col.proto') }}</th><th>{{ t('network.col.scope') }}</th><th>{{ t('network.col.src') }}</th><th class="num">Metric</th></tr></thead>
+    <tbody id="routes"></tbody>
+  </table></div>
+  <details><summary class="muted">IPv6</summary>
+    <div class="table-wrap"><table><tbody id="routes6"></tbody></table></div>
+  </details>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/network.js') }}"></script>{% endblock %}

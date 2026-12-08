@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block content %}
+{% include "_module_header.html" %}
+
+<section class="card">
+  <div class="toolbar">
+    <input id="svc-filter" data-url-filter data-url-uncheck="#hide-templates" type="search" placeholder="{{ t('services.filter') }}" aria-label="{{ t('services.filter') }}">
+    <select id="svc-state" aria-label="{{ t('services.state_filter') }}">
+      <option value="">{{ t('services.f.all') }}</option>
+      <option value="running">{{ t('services.f.running') }}</option>
+      <option value="failed">{{ t('services.f.failed') }}</option>
+      <option value="inactive">{{ t('services.f.inactive') }}</option>
+      <option value="enabled">{{ t('services.f.enabled') }}</option>
+      <option value="disabled">{{ t('services.f.disabled') }}</option>
+    </select>
+    <label><input id="hide-templates" type="checkbox" checked> {{ t('services.hide_templates') }}</label>
+    <button class="btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+    <span id="svc-count" class="muted"></span>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>{{ t('services.col.unit') }}</th><th>{{ t('services.col.state') }}</th><th>{{ t('services.col.boot') }}</th>
+        <th>{{ t('services.col.description') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+      <tbody id="svc-rows"></tbody>
+    </table>
+  </div>
+  <p class="muted small">{{ t('services.protected_note') }}</p>
+</section>
+
+<dialog id="detail" class="form-dialog wide">
+  <h2 id="detail-title"></h2>
+  <div id="detail-body"></div>
+  <form method="dialog" class="dialog-actions"><button class="btn">{{ t('common.close') }}</button></form>
+</dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/services.js') }}"></script>{% endblock %}

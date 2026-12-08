@@ -2,6 +2,10 @@
 
 LAC_HOME/audit.jsonl 에 한 줄에 하나의 JSON 으로 추가 기록한다(0600).
 비밀번호·토큰 등 민감 키는 값이 마스킹된다. 웹/TUI/CLI 가 공통으로 사용한다.
+
+- 파일이 MAX_BYTES 를 넘으면 audit.jsonl.1 ~ .{ROTATE_KEEP} 로 넘긴다(가장 오래된 것은 버림).
+  조회는 넘긴 파일까지 이어서 읽는다.
+- 기록을 지우거나 고치는 API 는 없다. 단, 파일은 LAC 실행 계정 소유이므로 위변조 방지 장치는 아니다.
 """
 from __future__ import annotations
 
@@ -30,6 +34,23 @@ def mask(obj: Any) -> Any:
     return obj
 
 
+MAX_BYTES = 10 * 1024 * 1024
+ROTATE_KEEP = 5
+RESULTS = ("success", "failure", "denied")
+
+# 작업 이름 접두어 → 모듈 id (Audit 화면의 모듈 필터)
+MODULE_OF = {
+    "auth": "auth", "user": "users", "group": "groups", "perm": "permissions", "net": "network",
+    "ufw": "firewall", "proc": "processes", "svc": "services", "pkg": "packages", "cron": "scheduler",
+    "disk": "storage", "crypt": "encryption", "compress": "compression", "backup": "backup",
+    "integrity": "integrity", "audit": "audit", "jobs": "audit",
+}
+
+
+def module_of(action: str) -> str:
+    return MODULE_OF.get(str(action).split(".")[0], "other")
+
+
 def record(action: str, result: str, *, user: str | None = None, interface: str = "web",
            source: str | None = None, target: str | None = None,
            params: dict | None = None, command: list[str] | None = None,
@@ -49,35 +70,173 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
         "message": message,
     }
     line = json.dumps(entry, ensure_ascii=False) + "\n"
-    fd = os.open(_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.write(line)
-        fcntl.flock(f, fcntl.LOCK_UN)
+    with _locked():
+        _rotate_if_needed()
+        fd = os.open(_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(line)
     return entry
+
+
+class _locked:
+    """기록·로테이션을 직렬화하는 잠금 (LAC_HOME/.audit.lock)."""
+
+    def __enter__(self):
+        fd = os.open(lac_home() / ".audit.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        self.f = os.fdopen(fd, "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def _rotate_if_needed() -> None:
+    path = _path()
+    try:
+        if path.stat().st_size < MAX_BYTES:
+            return
+    except FileNotFoundError:
+        return
+    base = str(path)
+    for i in range(ROTATE_KEEP, 0, -1):
+        src = f"{base}.{i - 1}" if i > 1 else base
+        if os.path.exists(src):
+            os.replace(src, f"{base}.{i}")
+
+
+def files() -> list:
+    """오래된 것부터: audit.jsonl.5 … audit.jsonl.1, audit.jsonl"""
+    base = _path()
+    out = [base.with_name(f"{base.name}.{i}") for i in range(ROTATE_KEEP, 0, -1)]
+    return [p for p in out + [base] if p.exists()]
+
+
+def entries() -> list[dict]:
+    """모든 기록, 오래된 것부터. 깨진 줄은 건너뛴다."""
+    out = []
+    for p in files():
+        try:
+            f = open(p, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(e, dict) and "action" in e:
+                    out.append(e)
+    return out
 
 
 def read(limit: int = 200, *, action: str | None = None, user: str | None = None,
          result: str | None = None) -> list[dict]:
-    """최신순으로 반환. Phase 6 Audit 모듈에서 화면에 연결한다."""
-    path = _path()
-    if not path.exists():
-        return []
-    out = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            try:
-                e = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if action and e.get("action") != action:
-                continue
-            if user and e.get("user") != user:
-                continue
-            if result and e.get("result") != result:
-                continue
-            out.append(e)
+    """최신순으로 반환 (CLI·테스트용 간단 조회)."""
+    out = [e for e in entries()
+           if (not action or e.get("action") == action) and (not user or e.get("user") == user)
+           and (not result or e.get("result") == result)]
     return out[-limit:][::-1]
+
+
+def _ts(e: dict) -> float:
+    try:
+        return datetime.fromisoformat(e["ts"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def matches(e: dict, f: dict) -> bool:
+    """f: since/until(epoch 초), user, module, action, result, interface, q(대소문자 무시 부분 일치)"""
+    ts = _ts(e)
+    if f.get("since") is not None and ts < f["since"]:
+        return False
+    if f.get("until") is not None and ts >= f["until"]:
+        return False
+    if f.get("user") and (e.get("user") or "") != f["user"]:
+        return False
+    if f.get("module") and module_of(e.get("action", "")) != f["module"]:
+        return False
+    if f.get("action") and e.get("action") != f["action"]:
+        return False
+    if f.get("result") and e.get("result") != f["result"]:
+        return False
+    if f.get("interface") and e.get("interface") != f["interface"]:
+        return False
+    if f.get("q") and f["q"].lower() not in json.dumps(e, ensure_ascii=False).lower():
+        return False
+    return True
+
+
+def query(f: dict, *, page: int = 1, per_page: int = 50) -> dict:
+    """필터에 맞는 기록을 최신순으로 페이지 단위로."""
+    rows = [e for e in entries() if matches(e, f)][::-1]
+    per_page = max(10, min(int(per_page), 500))
+    pages = max(1, -(-len(rows) // per_page))
+    page = max(1, min(int(page), pages))
+    chunk = rows[(page - 1) * per_page: page * per_page]
+    return {"total": len(rows), "page": page, "pages": pages, "per_page": per_page,
+            "entries": [{**e, "module": module_of(e.get("action", "")), "epoch": _ts(e)} for e in chunk]}
+
+
+def summary(f: dict) -> dict:
+    rows = [e for e in entries() if matches(e, f)]
+    by_result = {r: 0 for r in RESULTS}
+    by_module: dict[str, int] = {}
+    for e in rows:
+        by_result[e.get("result")] = by_result.get(e.get("result"), 0) + 1
+        m = module_of(e.get("action", ""))
+        by_module[m] = by_module.get(m, 0) + 1
+    problems = [{**e, "module": module_of(e.get("action", "")), "epoch": _ts(e)}
+                for e in rows if e.get("result") in ("failure", "denied")][-10:][::-1]
+    return {"total": len(rows), "by_result": by_result,
+            "by_module": dict(sorted(by_module.items(), key=lambda kv: -kv[1])),
+            "login_failures": sum(1 for e in rows if e.get("action") == "auth.login" and e.get("result") != "success"),
+            "problems": problems}
+
+
+def facets() -> dict:
+    """필터 선택지: 기록에 나온 관리자·작업·접속 경로, 파일 정보."""
+    rows = entries()
+    return {"users": sorted({e["user"] for e in rows if e.get("user")}),
+            "actions": sorted({e["action"] for e in rows}),
+            "modules": sorted({module_of(e["action"]) for e in rows}),
+            "interfaces": sorted({e.get("interface") or "web" for e in rows}),
+            "files": [{"name": p.name, "size": p.stat().st_size} for p in files()],
+            "max_bytes": MAX_BYTES, "rotate_keep": ROTATE_KEEP}
+
+
+EXPORT_FIELDS = ("ts", "user", "os_user", "interface", "source", "action", "target", "result", "message", "command", "params")
+
+
+def export_csv(rows: list[dict]) -> str:
+    import csv
+    import io
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(EXPORT_FIELDS)
+    for e in rows:
+        vals = []
+        for k in EXPORT_FIELDS:
+            v = e.get(k)
+            if k == "command" and isinstance(v, list):
+                v = " ".join(map(str, v))
+            elif isinstance(v, (dict, list)):
+                v = json.dumps(mask(v), ensure_ascii=False)
+            v = "" if v is None else str(v)
+            if v[:1] in ("=", "+", "-", "@", "\t", "\r"):  # 스프레드시트 수식 주입 방지
+                v = "'" + v
+            vals.append(v)
+        w.writerow(vals)
+    return buf.getvalue()
+
+
+def export_rows(f: dict) -> list[dict]:
+    """내보내기: 필터에 맞는 기록 최신순, 저장 시점에 다시 마스킹(이전 버전 기록 대비)."""
+    return [{k: (mask(e.get(k)) if k == "params" else e.get(k)) for k in EXPORT_FIELDS}
+            for e in entries() if matches(e, f)][::-1]
 
 
 def _os_user() -> str:

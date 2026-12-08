@@ -1,17 +1,33 @@
-{# 모듈 공통 헤더: 이름, 설명, 구현 상태, 구현 범위, 권한 제한 #}
+{# 모듈 공통 헤더: 이름, 설명, 구현 상태, 구현 범위, 권한 제한, helper 미설치 안내 #}
 {% set m = module_by_id[active_module] %}
 <div class="module-head">
   <h1>{{ m.name }}</h1>
   <span class="badge {{ m.status }}">{{ t('status.' ~ m.status) }}</span>
-  {% if m.status == 'partial' %}<span class="badge readonly">{{ t('status.readonly') }}</span>{% endif %}
+  {% if m.readonly %}<span class="badge readonly">{{ t('status.readonly') }}</span>{% endif %}
+  {% if m.needs_helper and not priv_available %}<span class="badge warn">{{ t('status.changes_disabled') }}</span>{% endif %}
 </div>
 <p class="lead">{{ t('module.' ~ m.id ~ '.desc') }}</p>
-{% if m.status == 'partial' %}
-<section class="card notice">
-  <h2>{{ t('notice.title') }}</h2>
+{% if m.needs_helper and not priv_available %}
+<section class="card priv-banner" role="note">
+  <h2>{{ t('privbanner.title') }}</h2>
+  <p>{{ t('privbanner.body') }}</p>
+  <pre>cd {{ project_dir }} && sudo sh helper/install.sh</pre>
+  <p class="muted small">{{ t('privbanner.after') }}</p>
+</section>
+{% endif %}
+{% if m.needs_helper and priv_available and priv_outdated %}
+<section class="card priv-banner" role="note">
+  <h2>{{ t('privbanner.outdated_title') }}</h2>
+  <p>{{ t('privbanner.outdated_body') }}</p>
+  <pre>cd {{ project_dir }} && sudo sh helper/install.sh</pre>
+</section>
+{% endif %}
+{% if ('module.' ~ m.id ~ '.implemented') in catalog %}
+<details class="card notice">
+  <summary><b>{{ t('notice.title') }}</b></summary>
   <h3>{{ t('notice.implemented') }}</h3>
   <ul>{% for line in t('module.' ~ m.id ~ '.implemented') %}<li>{{ line }}</li>{% endfor %}</ul>
   <h3>{{ t('notice.limits') }}</h3>
   <ul>{% for line in t('module.' ~ m.id ~ '.limits') %}<li>{{ line }}</li>{% endfor %}</ul>
-</section>
+</details>
 {% endif %}

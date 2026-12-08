@@ -15,9 +15,11 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 import collectors
-from lac.core import auth, i18n, privilege, runner
+from lac.core import auth, i18n, jobs, privilege, runner, search
 from lac.core.config import VERSION, secret_key
 from lac.modules.registry import BY_ID, MODULES
+
+PROJECT_DIR = str(__import__("pathlib").Path(__file__).resolve().parent.parent)
 
 
 def create_app(config: dict | None = None) -> Flask:
@@ -37,6 +39,8 @@ def create_app(config: dict | None = None) -> Flask:
 
     app.register_blueprint(i18n.bp)
     app.register_blueprint(auth.bp)
+    app.register_blueprint(jobs.bp)
+    app.register_blueprint(search.bp)
     app.before_request(auth.guard)
 
     _register_modules(app)
@@ -89,6 +93,9 @@ def _register_template_context(app: Flask) -> None:
             "modules": MODULES,
             "module_by_id": BY_ID,
             "version": VERSION,
+            "project_dir": PROJECT_DIR,
+            "priv_available": bool(auth.current_user()) and privilege.status()["available"],
+            "priv_outdated": bool(auth.current_user()) and privilege.status().get("outdated", False),
         }
 
 
@@ -116,6 +123,15 @@ def _register_error_handlers(app: Flask) -> None:
     def legacy_cmd_error(exc: collectors.CommandError):
         return respond(500, "cmd.failed", str(exc))
 
+    status_of = {"helper.invalid": 400, "helper.confirm_required": 400, "helper.not_found": 404,
+                 "helper.exists": 409, "helper.in_use": 409, "helper.conflict": 409, "helper.busy": 409, "helper.failed": 500,
+                 "helper.timeout": 504, "helper.unsupported": 400, "priv.bad_response": 500,
+                 "helper.bad_secret": 400}
+
+    @app.errorhandler(jobs.JobError)
+    def job_error(exc: jobs.JobError):
+        return respond(409 if exc.code == "jobs.busy" else 400, exc.code, exc.detail)
+
     @app.errorhandler(privilege.PrivilegeError)
     def priv_error(exc: privilege.PrivilegeError):
-        return respond(403, exc.code, exc.detail)
+        return respond(status_of.get(exc.code, 403), exc.code, exc.detail)
