@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, fmt, fmtTime, jobPanel } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, fmt, fmtTime, jobPanel, pickPath } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const FORMATS = ["tar.gz", "tar.bz2", "tar.xz", "tar.zst", "zip"];
   const panel = jobPanel($("#jobs"), "compression", { onDone: (j) => {
@@ -29,8 +29,9 @@
       title: t("compression.create"), submit: t("compression.create"),
       intro: t("compression.create_intro"),
       fields: [
-        { name: "sources", label: t("compression.sources"), type: "textarea", required: true, help: t("compression.sources_help") },
-        { name: "dest", label: t("compression.dest_dir"), required: true, placeholder: "/home/…" },
+        { name: "sources", label: t("compression.sources"), type: "textarea", required: true, help: t("compression.sources_help"),
+          pick: { mode: "multi", need: "read" } },
+        { name: "dest", label: t("compression.dest_dir"), required: true, placeholder: "/home/…", pick: { mode: "dir", need: "write" } },
         { name: "name", label: t("compression.file_name"), required: true, help: t("compression.name_help") },
         { name: "format", label: t("compression.format"), type: "select", value: "tar.gz", options: FORMATS.map((f) => ({ value: f })) },
       ],
@@ -51,8 +52,9 @@
     const v = await form({
       title: t("compression.extract"), submit: t("compression.extract"), intro: t("compression.extract_intro"),
       fields: [
-        { name: "archive", label: t("compression.archive"), value: archive, required: true },
-        { name: "dest", label: t("compression.dest_dir"), required: true, help: t("compression.extract_dest_help"),
+        { name: "archive", label: t("compression.archive"), value: archive, required: true,
+          pick: { mode: "file", need: "read", accept: isArchive } },
+        { name: "dest", label: t("compression.dest_dir"), required: true, help: t("compression.extract_dest_help"), pick: { mode: "dir", need: "write" },
           value: archive ? archive.replace(/\/[^/]*$/, "") + "/" + archive.split("/").pop().replace(/\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|tzst|tar|zip|gz|bz2|xz|zst)$/i, "") : "" },
       ],
       validate: (v) => absPath(v.archive) || absPath(v.dest),
@@ -63,6 +65,15 @@
     panel.watch(r.job).catch(showError);
   }
 
+  function isArchive(e) {
+    return /\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|tzst|tar|zip|gz|bz2|xz|zst)$/i.test(e.name);
+  }
+
+  $("#archive-pick").addEventListener("click", async () => {
+    const p = await pickPath({ mode: "file", need: "read", accept: isArchive, start: $("#archive").value.trim() || "/home",
+                               current: $("#archive").value.trim() || null });
+    if (p) { $("#archive").value = p; list().catch(showError); }
+  });
   $("#list-form").addEventListener("submit", (e) => { e.preventDefault(); list().catch(showError); });
   $("#op-slot").replaceChildren(
     actionButton(t("compression.create"), () => create().catch(showError), { needsPriv: false }),

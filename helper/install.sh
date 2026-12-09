@@ -3,7 +3,7 @@
 #   sudo sh helper/install.sh [LAC 실행 계정]   (기본: sudo 를 실행한 계정)
 #
 # 하는 일
-#   1) /usr/local/libexec/lac/lac-helper 설치 (root:root 0755, 상위 디렉터리 root 소유)
+#   1) /usr/local/libexec/lac/lac-helper, lac-userjob 설치 (root:root 0755, 상위 디렉터리 root 소유)
 #   2) /etc/sudoers.d/lac 작성 (0440): <계정> 이 helper 하나만 비밀번호 없이 root 로 실행
 #   3) visudo 로 문법 검사 - 실패하면 sudoers 파일을 남기지 않는다
 #   4) /etc/lac/backup.d, /var/backups/lac 디렉터리 (root 0700, Backup 모듈)
@@ -37,6 +37,9 @@ fi
 /usr/bin/python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$SRC_DIR/lac-helper"
 install -d -o root -g root -m 0755 /usr/local/libexec "$HELPER_DIR"
 install -o root -g root -m 0755 "$SRC_DIR/lac-helper" "$HELPER"
+# 주인 계정 작업기 (압축·해제·GPG): helper 가 runuser 로 일반 사용자 권한에서 실행
+/usr/bin/python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$SRC_DIR/lac-userjob"
+install -o root -g root -m 0755 "$SRC_DIR/lac-userjob" "$HELPER_DIR/lac-userjob"
 
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT

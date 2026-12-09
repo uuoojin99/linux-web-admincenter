@@ -45,6 +45,9 @@ PRIVILEGED_ACTIONS: dict[str, str] = {
     "cron.list": "모든 사용자 crontab 조회", "cron.save": "crontab 저장",
     "disk.mount": "마운트", "disk.umount": "마운트 해제",
     "integrity.hash": "파일 해시 계산 (root 읽기 전용)", "integrity.tree": "디렉터리 해시 목록 (root 읽기 전용)",
+    "fs.list": "디렉터리 목록 조회 (경로 선택기, root 읽기 전용 - 이름·권한·크기만)",
+    "userjob.start": "압축·해제·GPG 를 대상 경로의 주인 계정(일반 사용자)으로 실행 (systemd 작업, 소유자가 모두 같아야 함)",
+    "userjob.list": "압축 파일 내용 목록을 주인 계정(일반 사용자)으로 조회 (읽기 전용)",
     "crypt.status": "LUKS 볼륨 정보 조회 (luksDump)", "crypt.open": "LUKS 볼륨 열기", "crypt.close": "LUKS 볼륨 닫기",
     "backup.list": "백업 설정·백업 파일·이력 조회", "backup.save": "백업 설정 저장·예약",
     "backup.delete": "백업 설정 삭제", "backup.run": "백업 실행 (백그라운드 작업)",
@@ -120,8 +123,11 @@ def _compute_status() -> dict:
     if installed:
         try:
             from pathlib import Path
-            repo = Path(__file__).resolve().parents[2] / "helper" / "lac-helper"
-            outdated = Path(HELPER_PATH).read_bytes() != repo.read_bytes()
+            repo = Path(__file__).resolve().parents[2] / "helper"
+            outdated = Path(HELPER_PATH).read_bytes() != (repo / "lac-helper").read_bytes()
+            uj = Path(HELPER_PATH).with_name("lac-userjob")   # 주인 계정 작업기 (없거나 다르면 재설치 필요)
+            if not outdated and (repo / "lac-userjob").exists():
+                outdated = not uj.exists() or uj.read_bytes() != (repo / "lac-userjob").read_bytes()
         except OSError:
             outdated = False
     return {

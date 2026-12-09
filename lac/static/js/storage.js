@@ -42,7 +42,11 @@
       title: t("storage.mount_title", { dev: d.path }), submit: t("storage.mount"),
       intro: t("storage.mount_intro", { fs: d.fstype }),
       fields: [
-        { name: "mountpoint", label: t("storage.col.mountpoint"), value: `/mnt/${name}`, required: true, help: t("storage.mountpoint_help") },
+        { name: "mountpoint", label: t("storage.col.mountpoint"), value: `/mnt/${name}`, required: true, help: t("storage.mountpoint_help"),
+          // /mnt·/media 를 고르면 그 아래 '<장치 이름>' 새 폴더, 그 아래 빈 폴더를 고르면 그대로
+          pick: { mode: "dir", start: "/mnt", shortcuts: ["/mnt", "/media"],
+                  allow: (p) => (p === "/mnt" || p === "/media" || /^\/(mnt|media)\/[^,]+$/.test(p) ? true : t("storage.invalid_mountpoint")),
+                  join: (dir) => (dir === "/mnt" || dir === "/media" ? `${dir}/${name}` : dir) } },
         { name: "readonly", label: t("storage.readonly"), type: "checkbox", value: ["iso9660", "udf"].includes(d.fstype) },
       ],
       validate: (v) => (/^\/(mnt|media)\/[^,]+$/.test(v.mountpoint) ? null : t("storage.invalid_mountpoint")),

@@ -8,6 +8,8 @@
     <input id="path" type="text" value="/home" aria-label="{{ t('permissions.path') }}" spellcheck="false" autocomplete="off">
     <button class="btn primary" type="submit">{{ t('permissions.inspect') }}</button>
   </form>
+  <nav class="crumbs" id="crumbs" aria-label="{{ t('picker.current') }}"></nav>
+  <p class="muted small hidden" id="via-root">{{ t('picker.via_root') }}</p>
 </section>
 
 <div class="panel-grid">

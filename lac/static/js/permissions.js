@@ -62,10 +62,24 @@
     }));
   }
 
+  // 경로 표시줄: / › home › guru  (누르면 그 위치로 이동)
+  function renderCrumbs(path) {
+    const parts = path.split("/").filter(Boolean);
+    const btn = (label, p) => {
+      const b = el("button", { type: "button", class: "crumb" }, label);
+      b.addEventListener("click", () => go(p).catch(showError));
+      return b;
+    };
+    $("#crumbs").replaceChildren(btn("/", "/"), ...parts.flatMap((name, i) => [el("span", { class: "muted" }, "›"),
+      btn(name, "/" + parts.slice(0, i + 1).join("/"))]));
+  }
+
   async function go(path) {
     const d = await getJSON("/api/permissions?path=" + encodeURIComponent(path));
     CUR = d;
     $("#path").value = d.path;
+    renderCrumbs(d.path);
+    $("#via-root").classList.toggle("hidden", d.via !== "root");
     renderInfo(d); renderChildren(d);
     history.replaceState(null, "", "?path=" + encodeURIComponent(d.path));
   }

@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, jobPanel, priv } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, jobPanel, priv, pickPath } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const enc = encodeURIComponent;
   let D = null;
@@ -35,8 +35,8 @@
 
   async function compare() {
     const v = await form({ title: t("integrity.compare"), submit: t("integrity.compare"), fields: [
-      { name: "a", label: t("integrity.file_a"), required: true, value: $("#hash-path").value.trim() },
-      { name: "b", label: t("integrity.file_b"), required: true },
+      { name: "a", label: t("integrity.file_a"), required: true, value: $("#hash-path").value.trim(), pick: { mode: "file", start: "/etc" } },
+      { name: "b", label: t("integrity.file_b"), required: true, pick: { mode: "file", start: "/etc" } },
       { name: "algorithm", label: t("integrity.col.algorithm"), type: "select", value: "sha256", options: D.algorithms.map((a) => ({ value: a, label: a.toUpperCase() })) },
       { name: "root", label: t("integrity.use_root"), type: "checkbox" },
     ] });
@@ -61,7 +61,7 @@
       intro: prev ? t("integrity.rebaseline_intro") : t("integrity.baseline_intro"), submit: t("integrity.create_baseline"),
       fields: prev ? [] : [
         { name: "name", label: t("integrity.col.name"), required: true, help: t("integrity.name_help") },
-        { name: "path", label: t("integrity.dir_path"), required: true, placeholder: "/etc" },
+        { name: "path", label: t("integrity.dir_path"), required: true, placeholder: "/etc", pick: { mode: "dir", start: "/etc" } },
         { name: "algorithm", label: t("integrity.col.algorithm"), type: "select", value: "sha256", options: D.algorithms.map((a) => ({ value: a, label: a.toUpperCase() })) },
         { name: "root", label: t("integrity.use_root_tree"), type: "checkbox", value: false },
       ],
@@ -111,6 +111,11 @@
   }
 
   $("#baseline-add").replaceChildren(actionButton(t("integrity.add_baseline"), () => addBaseline().catch(showError), { needsPriv: false }));
+  $("#hash-pick").addEventListener("click", async () => {
+    const cur = $("#hash-path").value.trim();
+    const p = await pickPath({ mode: "file", start: cur || "/etc", current: cur || null });
+    if (p) $("#hash-path").value = p;
+  });
   $("#compare-slot").replaceChildren(actionButton(t("integrity.compare"), () => compare().catch(showError), { needsPriv: false }));
   load().catch(showError);
 })();

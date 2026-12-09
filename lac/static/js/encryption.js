@@ -27,8 +27,16 @@
     const enc = op === "encrypt";
     const v = await form({ title: t(`encryption.gpg_${op}`), submit: t(`encryption.gpg_${op}`), intro: t(`encryption.gpg_${op}_intro`),
       fields: [
-        { name: "path", label: t("encryption.file"), required: true, placeholder: "/home/…" },
-        { name: "output", label: t("encryption.output"), help: t(`encryption.output_help_${op}`) },
+        { name: "path", label: t("encryption.file"), required: true, placeholder: "/home/…",
+          pick: { mode: "file", need: "read", accept: enc ? null : (e) => /\.(gpg|pgp|asc)$/i.test(e.name) } },
+        { name: "output", label: t("encryption.output"), help: t(`encryption.output_help_${op}`),
+          // 폴더를 고르면 '<폴더>/<원래 이름>.gpg' (복호화는 확장자를 뗀 이름)
+          pick: { mode: "dir", need: "write", start: (v) => (v.path ? v.path.replace(/\/[^/]*$/, "") || "/" : null),
+                  join: (dir, v) => {
+                    const base = (v.path || "").split("/").pop() || "output";
+                    const name = enc ? `${base}.gpg` : (base.replace(/\.(gpg|pgp|asc)$/i, "") || `${base}.out`);
+                    return `${dir.replace(/\/$/, "")}/${name}`;
+                  } } },
         { name: "passphrase", label: t("encryption.passphrase"), type: "password", required: true, attrs: { autocomplete: "new-password" },
           help: enc ? t("encryption.passphrase_help") : null },
         ...(enc ? [{ name: "passphrase2", label: t("encryption.passphrase_again"), type: "password", required: true, attrs: { autocomplete: "new-password" } }] : []),

@@ -23,8 +23,13 @@
 </section>
 {% endif %}
 {% if ('module.' ~ m.id ~ '.implemented') in catalog %}
-<details class="card notice">
-  <summary><b>{{ t('notice.title') }}</b></summary>
+<details class="card detail-box">
+  <summary>
+    <b>{{ t('notice.title') }}</b>
+    <span class="btn small-btn detail-toggle" aria-hidden="true">
+      <span class="when-closed">{{ t('notice.expand') }} ▾</span><span class="when-open">{{ t('notice.collapse') }} ▴</span>
+    </span>
+  </summary>
   <h3>{{ t('notice.implemented') }}</h3>
   <ul>{% for line in t('module.' ~ m.id ~ '.implemented') %}<li>{{ line }}</li>{% endfor %}</ul>
   <h3>{{ t('notice.limits') }}</h3>

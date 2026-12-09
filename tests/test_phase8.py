@@ -248,6 +248,73 @@ class ParityTest(Base):
         self.assertEqual(self.calls[0], self.calls[1])
 
 
+# ------------------------------------------------------------------ 화면 설정: 메뉴 한글·접기, 다크 모드, 모달 배경 닫기
+class UiPrefsTest(Base):
+    def nav(self, html):
+        return re.findall(r'<span class="nav-text">([^<]+)</span>', html)
+
+    def test_sidebar_follows_language(self):
+        self.login()
+        self.c.get("/lang/ko")
+        ko = self.nav(self.c.get("/users").get_data(as_text=True))
+        self.assertEqual(len(ko), 18)
+        self.assertIn("사용자", ko)
+        self.assertIn("감사 로그", ko)
+        self.assertNotIn("Users", ko)
+        self.c.get("/lang/en")
+        en = self.nav(self.c.get("/users").get_data(as_text=True))
+        from lac.modules.registry import MODULES
+        self.assertEqual(en, [m.name for m in MODULES])
+
+    def test_theme_and_nav_cookies_rendered_on_server(self):
+        self.login()
+        html = self.c.get("/").get_data(as_text=True)
+        self.assertNotIn("data-theme=", html)                  # 쿠키 없음 → 시스템 설정
+        self.assertNotIn('class="nav-collapsed"', html)
+        self.assertIn('id="theme-toggle"', html)
+        self.assertIn('id="nav-toggle"', html)
+        # 다크 모드 버튼은 언어 전환 버튼 바로 옆
+        self.assertLess(html.index("lang-toggle"), html.index("theme-toggle"))
+        self.assertLess(html.index("theme-toggle"), html.index('id="user-menu"'))
+        self.c.set_cookie("localhost", "lac_theme", "dark")
+        self.c.set_cookie("localhost", "lac_nav", "collapsed")
+        html = self.c.get("/").get_data(as_text=True)
+        self.assertIn('data-theme="dark"', html)
+        self.assertIn('class="nav-collapsed"', html)
+        self.assertIn('aria-expanded="false"', html)
+        self.c.set_cookie("localhost", "lac_theme", '"><script>x</script>')   # 허용 값만 반영
+        html = self.c.get("/").get_data(as_text=True)
+        self.assertNotIn("data-theme=", html)
+        self.assertNotIn("<script>x", html)
+
+    def test_login_page_has_theme_toggle(self):
+        html = self.c.get("/login").get_data(as_text=True)
+        self.assertIn('id="theme-toggle"', html)
+        self.assertNotIn('id="nav-toggle"', html)
+
+    def test_detail_box(self):
+        self.login()
+        for lang, title, expand in (("ko", "상세내용", "펼쳐보기"), ("en", "Details", "Expand")):
+            self.c.get(f"/lang/{lang}")
+            html = self.c.get("/users").get_data(as_text=True)
+            self.assertIn('<details class="card detail-box">', html)
+            self.assertNotIn('<details class="card notice">', html)   # 색 띠 없음
+            self.assertIn(f"<b>{title}</b>", html)
+            self.assertIn(expand, html)
+
+    def test_static_assets(self):
+        css = (ROOT / "lac" / "static" / "css" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(':root[data-theme="dark"]', css)
+        self.assertIn(':root:not([data-theme="light"])', css)
+        self.assertIn("html.nav-collapsed", css)
+        js = (ROOT / "lac" / "static" / "js" / "common.js").read_text(encoding="utf-8")
+        for name in ("themeToggle", "navToggle", "backdropClose", 'new Event("cancel"'):
+            self.assertIn(name, js)
+        svg = (ROOT / "lac" / "static" / "icons.svg").read_text(encoding="utf-8")
+        for i in ("i-moon", "i-sun", "i-chevrons-left"):
+            self.assertIn(f'id="{i}"', svg)
+
+
 # ------------------------------------------------------------------ 실행 진입점·배포 파일
 class DeployTest(unittest.TestCase):
     def test_server_choice(self):

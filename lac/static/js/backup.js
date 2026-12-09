@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, pickPath } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const enc = encodeURIComponent;
   let D = null, selected = null, jobTimer = null, openJob = null;
@@ -9,6 +9,15 @@
   const PRESETS = ["", "0 2 * * *", "0 2 * * 0", "0 2 1 * *", "custom"];
   const statusChip = (s) => chip(t(`backup.status.${s}`), s === "success" ? "primary" : s === "warning" ? "supp" : "danger");
   const lines = (v) => v.split("\n").map((s) => s.trim()).filter(Boolean);
+  // 백업은 root helper 가 실행하므로 선택기에 자물쇠(LAC 계정 권한) 표시를 하지 않는다. 허용 위치만 화면에서 미리 거른다
+  // (helper 의 BACKUP_DEST_ROOTS·RESTORE_ROOTS 와 같은 규칙, 최종 검사는 helper).
+  const under = (p, r) => p === r || p.startsWith(r + "/");
+  const DEST_ROOTS = ["/var/backups/lac", "/mnt", "/media"];
+  const RESTORE_ROOTS = ["/var/backups/lac/restore", "/srv", "/mnt", "/media", "/home"];
+  const destOk = (p) => (DEST_ROOTS.some((r) => under(p, r)) && p !== "/mnt" && p !== "/media") || t("backup.dest_help");
+  const restoreOk = (target) => (RESTORE_ROOTS.some((r) => target.startsWith(r + "/")) && !/^\/home\/[^/]+$/.test(target))
+    || t("backup.restore_target_help");
+  const SRC_SHORTCUTS = ["/etc", "/home", "/root", "/srv", "/opt", "/var", "/"];
 
   async function editProfile(p = null) {
     const sched = p ? p.schedule : "0 2 * * *";
@@ -17,14 +26,19 @@
       title: p ? t("backup.edit_title", { name: p.name }) : t("backup.add"), submit: t("common.save"), intro: t("backup.profile_intro"),
       fields: [
         ...(p ? [] : [{ name: "name", label: t("backup.col.name"), required: true, help: t("backup.name_help") }]),
-        { name: "sources", label: t("backup.col.sources"), type: "textarea", required: true, value: p ? p.sources.join("\n") : "", help: t("backup.sources_help") },
-        { name: "dest", label: t("backup.col.dest"), value: p ? p.dest : "", help: t("backup.dest_help") },
+        { name: "sources", label: t("backup.col.sources"), type: "textarea", required: true, value: p ? p.sources.join("\n") : "", help: t("backup.sources_help"),
+          pick: { mode: "multi", start: "/etc", shortcuts: SRC_SHORTCUTS } },
+        { name: "dest", label: t("backup.col.dest"), value: p ? p.dest : "", help: t("backup.dest_help"),
+          pick: { mode: "dir", start: "/var/backups/lac", shortcuts: DEST_ROOTS, allow: destOk } },
         { name: "format", label: t("backup.col.format"), type: "select", value: p ? p.format : "tar.gz", options: FORMATS.map((f) => ({ value: f })) },
         { name: "keep", label: t("backup.keep"), type: "number", value: p ? p.keep : 7, attrs: { min: "1", max: "100" }, help: t("backup.keep_help") },
         { name: "preset", label: t("backup.col.schedule"), type: "select", value: lastPreset,
           options: PRESETS.map((x) => ({ value: x, label: t(`backup.preset.${x === "" ? "none" : x === "custom" ? "custom" : PRESETS.indexOf(x)}`) + (x && x !== "custom" ? `  (${x})` : "") })) },
         { name: "schedule", label: t("backup.schedule_expr"), value: sched, help: t("scheduler.schedule_help") },
-        { name: "excludes", label: t("backup.excludes"), type: "textarea", value: p ? (p.excludes || []).join("\n") : "", help: t("backup.excludes_help") },
+        { name: "excludes", label: t("backup.excludes"), type: "textarea", value: p ? (p.excludes || []).join("\n") : "", help: t("backup.excludes_help"),
+          // 백업할 경로 안에서 고른다. 저장할 때 앞의 / 를 뗀다 (tar 는 / 를 뗀 이름으로 비교: --directory=/)
+          pick: { mode: "multi", shortcuts: SRC_SHORTCUTS, start: (v) => lines(v.sources)[0] || "/",
+                  open: (o) => pickPath({ ...o, selected: o.selected.map((s) => (s.startsWith("/") ? s : "/" + s)) }) } },
       ],
       validate: (v) => (lines(v.sources).some((s) => !s.startsWith("/")) ? t("compression.invalid_path") : null),
       live: async (v, f) => {
@@ -39,7 +53,7 @@
     });
     if (!v) return;
     const body = { sources: lines(v.sources), dest: v.dest || null, format: v.format, keep: Number(v.keep),
-                   schedule: v.schedule.trim(), excludes: lines(v.excludes) };
+                   schedule: v.schedule.trim(), excludes: lines(v.excludes).map((e) => e.replace(/^\/+/, "")) };
     await act(p ? send(`/api/backup/profiles/${enc(p.name)}`, "PUT", body)
                 : send("/api/backup/profiles", "POST", { name: v.name, ...body }), load);
   }
@@ -74,8 +88,14 @@
     const stamp = a.file.replace(/\.tar\.\w+$/, "");
     const v = await form({ title: t("backup.restore_title", { file: a.file }), submit: t("backup.restore"), intro: t("backup.restore_intro"),
       fields: [
-        { name: "target", label: t("backup.restore_target"), required: true, value: `/var/backups/lac/restore/${stamp}`, help: t("backup.restore_target_help") },
-        { name: "members", label: t("backup.restore_members"), type: "textarea", help: t("backup.restore_members_help") },
+        { name: "target", label: t("backup.restore_target"), required: true, value: `/var/backups/lac/restore/${stamp}`, help: t("backup.restore_target_help"),
+          // 복구는 새(빈) 디렉터리로만 → 고른 폴더 아래 '<백업 이름>' 폴더
+          pick: { mode: "dir", start: "/var/backups/lac/restore", shortcuts: RESTORE_ROOTS, note: t("backup.restore_pick_note", { name: stamp }),
+                  allow: (dir) => restoreOk(`${dir.replace(/\/$/, "")}/${stamp}`), join: (dir) => `${dir.replace(/\/$/, "")}/${stamp}` } },
+        { name: "members", label: t("backup.restore_members"), type: "textarea", help: t("backup.restore_members_help"),
+          pick: { mode: "multi", label: t("picker.from_archive"), title: t("picker.archive_title", { file: a.file }), start: "/",
+                  shortcuts: [], note: t("picker.archive_note"), load: archiveLoader(p, a),
+                  open: (o) => pickPath({ ...o, selected: o.selected.map((s) => "/" + s.replace(/^\/+/, "")) }) } },
       ],
       validate: (v) => (!v.target.startsWith("/") ? t("compression.invalid_path") : null) });
     if (!v) return;
@@ -85,6 +105,49 @@
       toast(t("jobs.started"), "ok", r.commands.map((c) => "# " + c).join("\n"));
       watching.add(r.unit); showJob(r.unit).catch(showError);
     } catch (err) { toast(t("common.failed"), "fail", err.message); }
+  }
+
+  // 백업 파일 내용(tar --list --verbose)을 선택기용 가상 디렉터리로 만든다 (경로 앞에 / 를 붙여 표시, 복구할 때 뗀다)
+  function archiveLoader(p, a) {
+    let tree = null;
+    const build = async () => {
+      const r = await getJSON(`/api/backup/profiles/${enc(p.name)}/archives/${enc(a.file)}`);
+      const dirs = new Map([["/", new Map()]]);
+      const ensure = (path) => {
+        if (dirs.has(path)) return;
+        const parent = path.replace(/\/[^/]+$/, "") || "/";
+        ensure(parent);
+        dirs.set(path, new Map());
+        if (!dirs.get(parent).has(path)) dirs.get(parent).set(path, { name: path.split("/").pop(), path, is_dir: true, r: true, w: true });
+      };
+      const RE = /^(\S+)\s+(\S+)\s+(\d+)\s+(\d{4}-\d\d-\d\d \d\d:\d\d(?::\d\d)?)\s+(.+)$/;
+      for (const line of r.lines) {
+        const m = RE.exec(line);
+        if (!m) continue;
+        let name = m[5];
+        if (m[1][0] === "l") name = name.split(" -> ")[0];
+        else if (m[1][0] === "h") name = name.split(" link to ")[0];
+        name = name.replace(/\/+$/, "").replace(/^\.?\/+/, "");
+        if (!name || name === ".") continue;
+        const path = "/" + name, isDir = m[1][0] === "d";
+        const parent = path.replace(/\/[^/]+$/, "") || "/";
+        ensure(parent);
+        if (isDir) ensure(path);
+        const e = { name: path.split("/").pop(), path, is_dir: isDir, r: true, w: true, size: Number(m[3]),
+                    mtime: Math.floor(Date.parse(m[4].replace(" ", "T")) / 1000) || null, owner: m[2].split("/")[0] };
+        dirs.get(parent).set(path, { ...(dirs.get(parent).get(path) || {}), ...e });
+      }
+      return { dirs, total: r.total, shown: r.lines.length };
+    };
+    return async (path) => {
+      tree = tree || await build();
+      const p0 = path === "/" ? "/" : path.replace(/\/+$/, "");
+      if (!tree.dirs.has(p0)) throw new Error(t("fs.not_found"));
+      const entries = [...tree.dirs.get(p0).values()];
+      return { path: p0, parent: p0 === "/" ? null : (p0.replace(/\/[^/]+$/, "") || "/"), entries, r: true, w: true, via: "archive",
+               total: entries.length, truncated: false,
+               notice: tree.total > tree.shown ? t("picker.archive_truncated", { n: tree.shown }) : null };
+    };
   }
 
   async function removeArchive(p, a) {

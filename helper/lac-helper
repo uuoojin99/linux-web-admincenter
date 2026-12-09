@@ -25,6 +25,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import pwd
 import re
 import signal
 import stat
@@ -1240,6 +1241,258 @@ def plan_integrity_tree(p: dict) -> list[Step]:
     return [Step(["hash-tree", algo, path], func=lambda: scan_tree(path, algo))]
 
 
+# ================================================================ 경로 선택기용 목록 조회 (읽기 전용)
+FS_LIST_MAX = 1000
+
+
+def _fs_info(path: str, st: os.stat_result) -> dict:
+    """이름·종류·권한·소유자·크기·수정 시각만 (파일 내용은 읽지 않음). 형식은 웹의 permissions._info 와 같다."""
+    import grp
+    import pwd
+
+    def nm(fn, i):
+        try:
+            return fn(i)[0]
+        except KeyError:
+            return str(i)
+    kind = ("dir" if stat.S_ISDIR(st.st_mode) else "link" if stat.S_ISLNK(st.st_mode)
+            else "file" if stat.S_ISREG(st.st_mode) else "other")
+    d = {"path": path, "name": os.path.basename(path) or "/", "type": kind,
+         "mode": f"{stat.S_IMODE(st.st_mode):04o}", "symbolic": stat.filemode(st.st_mode),
+         "owner": nm(pwd.getpwuid, st.st_uid), "group": nm(grp.getgrgid, st.st_gid),
+         "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "mtime": int(st.st_mtime)}
+    if kind == "link":
+        try:
+            d["target"] = os.readlink(path)
+            d["target_type"] = "dir" if os.path.isdir(path) else "file" if os.path.isfile(path) else None
+        except OSError:
+            d["target"] = None
+    return d
+
+
+def plan_fs_list(p: dict) -> list[Step]:
+    """디렉터리 목록 (경로 선택기·권한 화면: LAC 계정이 읽을 수 없는 디렉터리). 심볼릭 링크를 풀어서 READ_DENY 검사."""
+    raw = p.get("path")
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", "path must be absolute")
+    path = os.path.normpath(raw)
+    real = os.path.realpath(path)
+    if any(_under(real, d) for d in READ_DENY):
+        raise HelperError("helper.path_denied", real)
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", path)
+    if not os.path.isdir(real):
+        raise HelperError("helper.invalid", f"{path} is not a directory")
+
+    def run():
+        names = sorted(os.listdir(real))
+        entries = []
+        for n in names[:FS_LIST_MAX]:
+            full = os.path.join(path, n)
+            try:
+                entries.append(_fs_info(full, os.lstat(os.path.join(real, n))))
+            except OSError:
+                entries.append({"path": full, "name": n, "type": "unknown"})
+        return {"path": path, "real": real, "self": _fs_info(path, os.stat(real)), "entries": entries,
+                "total": len(names), "truncated": len(names) > FS_LIST_MAX}
+    return [Step(["list", path], func=run)]
+
+
+# ================================================================ 주인 계정 작업 (압축·해제·GPG)
+# LAC 실행 계정(lac)이 접근할 수 없는 사용자 파일을 '그 경로의 주인 계정'으로 처리한다.
+#   - 실행 계정은 요청에서 받지 않는다: helper 가 실제 경로(realpath)의 소유자를 확인해 정한다.
+#   - 일반 사용자(UID_MIN~UID_MAX) 소유만. root·시스템 계정 소유는 거부 (그런 파일은 Backup 모듈).
+#   - 대상과 저장 위치의 소유자가 모두 같아야 한다 (섞이면 거부).
+#   - 실제 작업은 lac-userjob 이 그 계정 권한으로 한다 (runuser, 빈 환경). 해제 안전 검사·덮어쓰기 금지는 lac-userjob 안에 있다.
+#   - 압축·해제·GPG 는 systemd 백그라운드 작업(lac-uj-*), 최대 6시간. 작업 내용(GPG 암호 포함)은
+#     /run/lac-userjob/<유닛>.json (root 0600, tmpfs) 로 넘기고, 작업이 시작되면 곧바로 지운다.
+USERJOB = "/usr/local/libexec/lac/lac-userjob"
+USERJOB_PREFIX = "lac-uj-"
+USERJOB_SPOOL = "/run/lac-userjob"
+USERJOB_MAX_SEC = 6 * 3600
+USERJOB_UNIT_RE = re.compile(r"^lac-uj-(create|extract|encrypt|decrypt)-\d{10,16}$")
+USERJOB_OPS = ("create", "extract", "encrypt", "decrypt")
+RUNUSER = "/usr/sbin/runuser"
+PYTHON3 = "/usr/bin/python3"
+
+
+def _uj_path(raw, what: str) -> str:
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", f"{what} must be an absolute path")
+    real = os.path.realpath(raw)
+    if any(_under(real, d) for d in READ_DENY):
+        raise HelperError("helper.path_denied", real)
+    return real
+
+
+def _uj_account(paths: list[str]):
+    """경로들의 소유자가 한 명의 일반 사용자이면 그 pwd 항목."""
+    uids = {}
+    for p in paths:
+        uids.setdefault(os.lstat(p).st_uid, p)
+    if len(uids) != 1:
+        raise HelperError("helper.owner_mismatch", ", ".join(f"{p} (uid {u})" for u, p in sorted(uids.items())))
+    uid = next(iter(uids))
+    defs = _login_defs()
+    if not defs["UID_MIN"] <= uid <= defs["UID_MAX"]:
+        raise HelperError("helper.owner_denied", f"{next(iter(uids.values()))} (uid {uid})")
+    try:
+        return pwd.getpwuid(uid)
+    except KeyError:
+        raise HelperError("helper.owner_denied", f"uid {uid} has no account") from None
+
+
+def _uj_check(p: dict) -> tuple[dict, object]:
+    """요청 검사 → (lac-userjob 에 넘길 작업, 실행 계정). 경로는 모두 realpath 로 바꿔 넘긴다."""
+    op = p.get("op")
+    if op == "create":
+        srcs = p.get("sources")
+        if not isinstance(srcs, list) or not 1 <= len(srcs) <= 50:
+            raise HelperError("helper.invalid", "sources: 1-50 paths")
+        srcs = [_uj_path(s, "source") for s in srcs]
+        dest = _uj_path(p.get("dest"), "dest")
+        for s in srcs:
+            if not os.path.lexists(s):
+                raise HelperError("helper.not_found", s)
+        if not os.path.isdir(dest):
+            raise HelperError("helper.not_found", dest)
+        if not isinstance(p.get("name"), str) or not isinstance(p.get("format"), str):
+            raise HelperError("helper.invalid", "name, format")
+        job = {"op": op, "sources": srcs, "dest": dest, "name": p["name"], "format": p["format"]}
+        owned = srcs + [dest]
+    elif op in ("extract", "list"):
+        arc = _uj_path(p.get("archive"), "archive")
+        if not os.path.isfile(arc):
+            raise HelperError("helper.not_found", arc)
+        job, owned = {"op": op, "archive": arc}, [arc]
+        if op == "extract":
+            dest = _uj_path(p.get("dest"), "dest")
+            base = dest if os.path.isdir(dest) else os.path.dirname(dest)
+            if not os.path.isdir(base):
+                raise HelperError("helper.not_found", base)
+            job["dest"] = dest
+            owned.append(base)
+    elif op in ("encrypt", "decrypt"):
+        src = _uj_path(p.get("path"), "path")
+        if not os.path.isfile(src):
+            raise HelperError("helper.not_found", src)
+        out = p.get("output")
+        if out is not None:
+            out = _uj_path(out, "output")
+        else:
+            out = src + ".gpg" if op == "encrypt" else (src[:-4] if src.endswith((".gpg", ".pgp", ".asc")) else src + ".decrypted")
+        if not os.path.isdir(os.path.dirname(out)):
+            raise HelperError("helper.not_found", os.path.dirname(out))
+        pw = p.get("passphrase")
+        if not isinstance(pw, str) or not pw or "\n" in pw or len(pw) > 1024:
+            raise HelperError("helper.invalid", "passphrase")
+        job = {"op": op, "path": src, "output": out, "passphrase": pw}
+        owned = [src, os.path.dirname(out)]
+    else:
+        raise HelperError("helper.invalid", f"op: {op}")
+    return job, _uj_account(owned)
+
+
+def _uj_argv(pw) -> list[str]:
+    return [RUNUSER, "-u", pw.pw_name, "--", "/usr/bin/env", "-i", f"HOME={pw.pw_dir}", "PATH=/usr/bin:/bin",
+            "LC_ALL=C.UTF-8", PYTHON3, "-I", USERJOB]
+
+
+def _uj_cleanup() -> None:
+    _cleanup_units(USERJOB_PREFIX, keep=10)
+    try:
+        import time as _t
+        for n in os.listdir(USERJOB_SPOOL):
+            f = os.path.join(USERJOB_SPOOL, n)
+            if _t.time() - os.lstat(f).st_mtime > 3600:   # 시작되지 못한 작업의 남은 파일
+                os.unlink(f)
+    except OSError:
+        pass
+
+
+def plan_userjob_start(p: dict) -> list[Step]:
+    import time as _t
+    if p.get("op") not in USERJOB_OPS:
+        raise HelperError("helper.invalid", f"op: {p.get('op')}")
+    job, pw = _uj_check(p)
+    unit = f"{USERJOB_PREFIX}{job['op']}-{int(_t.time() * 1000)}"
+
+    def spool():
+        os.makedirs(USERJOB_SPOOL, 0o700, exist_ok=True)
+        os.chmod(USERJOB_SPOOL, 0o700)
+        fd = os.open(os.path.join(USERJOB_SPOOL, unit + ".json"), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"user": pw.pw_name, "uid": pw.pw_uid, "job": job}, f, ensure_ascii=False)
+
+    argv = [BIN["systemd-run"], f"--unit={unit}", f"--description=LAC {job['op']} as {pw.pw_name}",
+            "--property=RemainAfterExit=yes", f"--property=RuntimeMaxSec={USERJOB_MAX_SEC}", "--setenv=LC_ALL=C",
+            "--", HELPER_SELF, "userjob.exec", unit]
+    return [Step(["cleanup", f"{USERJOB_PREFIX}*"], func=_uj_cleanup),
+            Step(["userjob.prepare", unit, f"user={pw.pw_name}"], func=spool),
+            Step(argv),
+            Step(["job", unit], func=lambda: {"unit": unit, "user": pw.pw_name, "uid": pw.pw_uid})]
+
+
+def plan_userjob_list(p: dict) -> list[Step]:
+    """압축 파일 내용 목록 (읽기 전용) - 주인 계정으로 바로 실행해 결과를 돌려준다."""
+    job, pw = _uj_check({"op": "list", "archive": p.get("archive")})
+
+    def run():
+        try:
+            cp = subprocess.run(_uj_argv(pw), input=json.dumps(job), capture_output=True, text=True, timeout=120,
+                                env=ENV, cwd="/")
+        except subprocess.TimeoutExpired:
+            raise HelperError("helper.timeout", "userjob list") from None
+        return _uj_result(cp.stdout) | {"run_as": pw.pw_name}
+    return [Step(["userjob.list", job["archive"], f"user={pw.pw_name}"], func=run)]
+
+
+def _uj_result(out: str) -> dict:
+    for line in reversed(out.splitlines()):
+        if line.startswith("LAC-RESULT "):
+            return json.loads(line[11:])
+        if line.startswith("LAC-ERROR "):
+            e = json.loads(line[10:])
+            raise HelperError("helper.userjob", f"{e.get('code')}: {e.get('detail', '')}")
+    raise HelperError("helper.failed", out.strip()[-300:])
+
+
+def userjob_exec(unit: str) -> int:
+    """systemd 작업 안에서 호출: lac-helper userjob.exec <유닛>. 작업 파일을 읽어 지우고 주인 계정으로 실행."""
+    if not USERJOB_UNIT_RE.match(unit):
+        print("LAC-ERROR " + json.dumps({"code": "userjob.invalid", "detail": "unit"}), flush=True)
+        return 2
+    path = os.path.join(USERJOB_SPOOL, unit + ".json")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, encoding="utf-8") as f:
+            st = os.fstat(f.fileno())
+            spec = json.load(f)
+    except (OSError, ValueError) as exc:
+        print("LAC-ERROR " + json.dumps({"code": "userjob.invalid", "detail": str(exc)[:200]}), flush=True)
+        return 2
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if st.st_uid != 0 or st.st_mode & 0o077:
+        print("LAC-ERROR " + json.dumps({"code": "userjob.invalid", "detail": "spool file"}), flush=True)
+        return 2
+    try:
+        pw = pwd.getpwnam(spec["user"])
+        defs = _login_defs()
+        if pw.pw_uid != spec["uid"] or not defs["UID_MIN"] <= pw.pw_uid <= defs["UID_MAX"]:
+            raise KeyError(spec["user"])
+    except (KeyError, TypeError):
+        print("LAC-ERROR " + json.dumps({"code": "userjob.invalid", "detail": "account"}), flush=True)
+        return 2
+    print(f"run as {pw.pw_name} (uid {pw.pw_uid})", flush=True)
+    cp = subprocess.run(_uj_argv(pw), input=json.dumps(spec["job"], ensure_ascii=False), text=True, env=ENV, cwd="/",
+                        timeout=USERJOB_MAX_SEC)
+    return cp.returncode
+
+
 # ================================================================ 암호화 (LUKS)
 CRYPT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
 
@@ -1738,6 +1991,9 @@ ACTIONS = {
     "cron.list": plan_cron_list, "cron.save": plan_cron_save,
     "disk.mount": plan_disk_mount, "disk.umount": plan_disk_umount,
     "integrity.hash": plan_integrity_hash, "integrity.tree": plan_integrity_tree,
+    "fs.list": plan_fs_list,
+    "userjob.start": plan_userjob_start,
+    "userjob.list": plan_userjob_list,
     "crypt.status": plan_crypt_status, "crypt.open": plan_crypt_open, "crypt.close": plan_crypt_close,
     "backup.list": plan_backup_list, "backup.save": plan_backup_save, "backup.delete": plan_backup_delete,
     "backup.run": plan_backup_run, "backup.exec": plan_backup_exec, "backup.contents": plan_backup_contents,
@@ -1788,6 +2044,8 @@ def main(argv: list[str]) -> int:
             result = execute(plan("backup.exec", {"name": argv[2]}))
             print(json.dumps(result, ensure_ascii=False))
             return 0
+        if len(argv) == 3 and argv[1] == "userjob.exec":
+            return userjob_exec(argv[2])
         if len(argv) != 2:
             raise HelperError("helper.invalid", "usage: lac-helper <action> < params.json")
         raw = sys.stdin.read(MAX_INPUT + 1)

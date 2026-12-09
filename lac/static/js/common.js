@@ -141,6 +141,201 @@ window.LAC = (() => {
     }
   }
 
+  // ------------------------------------------------------------ 경로 선택기
+  // mode: "dir"(폴더 1개) | "file"(파일 1개) | "multi"(파일·폴더 여러 개, 체크박스)
+  // need: null | "read" | "write" → 압축·GPG 처럼 LAC 실행 계정(lac) 또는 주인 계정으로 실행되는 작업 (root helper 작업은 null)
+  //       lac 이 읽기/쓰기할 수 없어도 일반 사용자 소유(data.owner_run 범위)면 "<주인> 계정으로 실행" 표시,
+  //       그것도 아니면 🔒, 고를 수 없음 (같은 주인인지 등 최종 검사는 helper)
+  // allow(path, entry) → true | 이유 문자열 : 허용 범위 밖은 회색, 고를 수 없음 (최종 검사는 서버·helper)
+  // accept(entry) → 파일을 목록에 보일지 (예: 압축 파일만). 폴더는 항상 보임
+  // load(path) → 목록 {path, parent, entries:[{name, path, is_dir, size, mtime, owner, r, w}], via, total, truncated}
+  // 반환: Promise<string | string[] | null(취소)>
+  function pickPath({ title = null, mode = "dir", start = "/home", need = null, allow = null, accept = null, load = null,
+                      shortcuts = ["/home", "/tmp", "/etc", "/mnt", "/media", "/"], selected = [], current = null, note = null }) {
+    const loader = load || ((p) => getJSON(`/api/fs/list?path=${encodeURIComponent(p)}`));
+    const multi = mode === "multi";
+    return new Promise((resolve) => {
+      const dlg = el("dialog", { class: "form-dialog wide picker" });
+      let data = null, pick = multi ? null : (current || null), showHidden = false, done = false;
+      const chosen = multi ? [...new Set(selected)] : [];
+      const crumbs = el("nav", { class: "crumbs", "aria-label": t("picker.current") });
+      const pathInput = el("input", { type: "text", class: "mono", spellcheck: "false", "aria-label": t("picker.current") });
+      const goBtn = el("button", { type: "submit", class: "btn small-btn" }, t("picker.go"));
+      const upBtn = el("button", { type: "button", class: "btn small-btn" }, "↑ " + t("picker.up"));
+      const filter = el("input", { type: "search", placeholder: t("picker.filter"), "aria-label": t("picker.filter") });
+      const hidden = el("input", { type: "checkbox" });
+      const info = el("p", { class: "muted small" });
+      const tbody = el("tbody");
+      const chips = el("div", { class: "picker-chips" });
+      const status = el("p", { class: "small picker-status" });
+      const err = el("p", { class: "error hidden", role: "alert" });
+      const ok = el("button", { type: "button", class: "btn primary" }, mode === "dir" ? t("picker.select_here") : t("picker.select"));
+      const cancel = el("button", { type: "button", class: "btn" }, t("common.cancel"));
+      const shortcutBtns = shortcuts.map((p) => {
+        const b = el("button", { type: "button", class: "btn small-btn" }, p);
+        b.addEventListener("click", () => go(p));
+        return b;
+      });
+      const nav = el("form", { class: "picker-nav" }, upBtn, pathInput, goBtn);
+      dlg.append(...[
+        el("h2", {}, title || t(`picker.title_${mode}`)),
+        shortcutBtns.length ? el("div", { class: "picker-shortcuts" }, el("span", { class: "muted small" }, t("picker.shortcuts")), ...shortcutBtns) : null,
+        nav, crumbs,
+        el("div", { class: "picker-tools" }, filter, el("label", { class: "small" }, hidden, " ", t("picker.hidden"))),
+        info,
+        el("div", { class: "table-wrap picker-list" }, el("table", {},
+          el("thead", {}, el("tr", {}, multi ? el("th", {}) : null, el("th", {}, t("picker.col_name")),
+            el("th", { class: "num" }, t("picker.col_size")), el("th", {}, t("picker.col_mtime")), el("th", {}, t("picker.col_owner")))),
+          tbody)),
+        need ? el("p", { class: "muted small" }, t("picker.locked_note")) : null,
+        note ? el("p", { class: "muted small" }, note) : null,
+        multi ? chips : status, err,
+        el("div", { class: "dialog-actions" }, cancel, ok)].filter(Boolean));
+      document.body.append(dlg);
+
+      const noLac = (e) => !!need && (need === "write" ? !e.w : !e.r);
+      const ownerOk = (e) => !!(data && data.owner_run) && e.uid != null
+        && e.uid >= data.owner_run.uid_min && e.uid <= data.owner_run.uid_max;
+      const isLocked = (e) => noLac(e) && !ownerOk(e);
+      const asOwner = (e) => (noLac(e) && ownerOk(e) ? t("picker.as_owner", { user: e.owner || e.uid }) : null);
+      const denied = (e) => {
+        if (!allow) return null;
+        const r = allow(e.path, e);
+        return r === true || r == null ? null : (typeof r === "string" ? r : t("picker.not_allowed"));
+      };
+      const selectable = (e) => {
+        if (!multi && (mode === "dir") !== !!e.is_dir) return false;
+        return !isLocked(e) && !denied(e);
+      };
+      const here = () => (data ? { path: data.path, is_dir: true, r: data.r, w: data.w,
+                                   uid: data.self ? data.self.uid : null, owner: data.self ? data.self.owner : null } : null);
+      const entryOf = (p) => (data && (data.entries.find((e) => e.path === p) || (p === data.path ? here() : null))) || null;
+
+      const finish = (v) => { if (done) return; done = true; dlg.close(); dlg.remove(); resolve(v); };
+      const showErr = (m) => { err.textContent = m || ""; err.classList.toggle("hidden", !m); };
+
+      function renderStatus() {
+        if (multi) {
+          chips.replaceChildren(...(chosen.length ? [el("span", { class: "small" }, t("picker.count", { n: chosen.length }))] : [el("span", { class: "muted small" }, t("picker.none"))]),
+            ...chosen.map((p) => {
+              const x = el("button", { type: "button", class: "chip-x", "aria-label": `${t("picker.remove")}: ${p}`, title: t("picker.remove") }, "×");
+              x.addEventListener("click", () => { chosen.splice(chosen.indexOf(p), 1); markRows(); });
+              return el("span", { class: "chip picker-chip mono" }, p, x);
+            }));
+          ok.disabled = !chosen.length;
+          return;
+        }
+        const target = mode === "dir" ? (pick || (data && data.path)) : pick;
+        const h = here();
+        const blocked = mode === "dir" && !pick && h ? (isLocked(h) ? t("picker.locked") : denied(h)) : null;
+        const te = target ? entryOf(target) : null;
+        const owner = !blocked && te ? asOwner(te) : null;
+        status.replaceChildren(target ? t("picker.selected", { path: target }) : t("picker.none"),
+          blocked ? el("span", { class: "warn-text" }, "  " + blocked) : "",
+          owner ? el("span", { class: "muted" }, `  (${owner})`) : "");
+        ok.disabled = !target || !!blocked;
+        if (mode === "dir") ok.textContent = pick ? t("picker.select") : t("picker.select_here");
+      }
+
+      const rowPath = new WeakMap();
+      function markRows() {
+        for (const tr of tbody.querySelectorAll("tr.picker-row")) {
+          const p = rowPath.get(tr);
+          const on = multi ? chosen.includes(p) : pick === p;
+          tr.classList.toggle("picked", on);
+          const cb = tr.querySelector("input[type=checkbox]");
+          if (cb) cb.checked = on;
+        }
+        renderStatus();
+      }
+
+      function render() {
+        if (!data) return;
+        pathInput.value = data.path;
+        upBtn.disabled = !data.parent;
+        const parts = data.path.split("/").filter(Boolean);
+        const crumbBtn = (label, p) => {
+          const b = el("button", { type: "button", class: "crumb" }, label);
+          b.addEventListener("click", () => go(p));
+          return b;
+        };
+        crumbs.replaceChildren(crumbBtn("/", "/"), ...parts.flatMap((name, i) => [el("span", { class: "muted" }, "›"),
+          crumbBtn(name, "/" + parts.slice(0, i + 1).join("/"))]));
+        const q = filter.value.trim().toLowerCase();
+        const rows = data.entries.filter((e) => (showHidden || !e.name.startsWith("."))
+          && (!q || e.name.toLowerCase().includes(q)) && (e.is_dir || !accept || accept(e)));
+        info.replaceChildren([data.via === "root" ? t("picker.via_root") : null, data.notice || null,
+          data.truncated ? t("picker.truncated", { n: data.entries.length, total: data.total }) : null, t("picker.dblclick")]
+          .filter(Boolean).join(" "));
+        tbody.replaceChildren(...(rows.length ? rows.map((e) => {
+          const lock = isLocked(e), why = denied(e), can = selectable(e);
+          const isPicked = multi ? chosen.includes(e.path) : pick === e.path;
+          const cb = multi ? el("input", { type: "checkbox", "aria-label": e.name }) : null;
+          if (cb) { cb.checked = isPicked; cb.disabled = !can; }
+          const tr = el("tr", { class: `picker-row${isPicked ? " picked" : ""}${can ? "" : " disabled"}`, tabindex: "0",
+                                 title: lock ? t("picker.locked") : (why || "") },
+            multi ? el("td", {}, cb) : null,
+            el("td", { class: "mono" }, el("span", { class: "picker-icon", "aria-hidden": "true" }, lock ? "🔒" : e.is_dir ? "📁" : "📄"),
+              e.name + (e.is_dir ? "/" : ""), e.target ? el("span", { class: "muted" }, ` → ${e.target}`) : null,
+              why && !lock ? el("span", { class: "muted small" }, `  (${why})`) : null,
+              !why && !lock && asOwner(e) ? el("span", { class: "muted small" }, `  (${asOwner(e)})`) : null),
+            el("td", { class: "num" }, e.is_dir || e.size == null ? "" : fmt.bytes(e.size)),
+            el("td", { class: "small nowrap" }, e.mtime ? fmtTime(e.mtime) : ""),
+            el("td", { class: "small" }, e.owner || ""));
+          rowPath.set(tr, e.path);
+          const toggle = () => {
+            if (!can) return;
+            if (multi) { const i = chosen.indexOf(e.path); if (i >= 0) chosen.splice(i, 1); else chosen.push(e.path); }
+            else pick = pick === e.path && mode === "dir" ? null : e.path;
+            markRows();   // 목록을 다시 그리지 않는다: 다시 그리면 두 번째 클릭이 새 행에 떨어져 더블클릭이 안 됨
+          };
+          tr.addEventListener("click", (ev) => { if (ev.target !== cb) toggle(); });
+          if (cb) cb.addEventListener("change", () => toggle());
+          const open = () => {
+            if (e.is_dir) go(e.path);
+            else if (!multi && can) { pick = e.path; finish(e.path); }
+          };
+          tr.addEventListener("dblclick", open);
+          tr.addEventListener("keydown", (ev) => {
+            if (ev.key === "Enter") { ev.preventDefault(); open(); }
+            else if (ev.key === " ") { ev.preventDefault(); toggle(); }
+            else if (ev.key === "Backspace" && data.parent) { ev.preventDefault(); go(data.parent); }
+          });
+          return tr;
+        }) : [el("tr", {}, el("td", { colspan: multi ? "5" : "4", class: "muted" }, t("picker.empty")))]));
+        renderStatus();
+      }
+
+      async function go(p, fallback = true) {
+        showErr(null);
+        try {
+          data = await loader(p);
+          if (mode === "dir" && pick && !pick.startsWith(data.path + "/")) pick = null;
+          render();
+        } catch (e) {
+          // 처음 열 때 경로가 파일이거나 없으면 상위로
+          if (fallback && p !== "/" && p.includes("/")) return go(p.replace(/\/[^/]*\/?$/, "") || "/", true);
+          showErr(e.message);
+        }
+      }
+
+      nav.addEventListener("submit", (e) => { e.preventDefault(); go(pathInput.value.trim() || "/", false); });
+      upBtn.addEventListener("click", () => data && data.parent && go(data.parent));
+      filter.addEventListener("input", render);
+      hidden.addEventListener("change", () => { showHidden = hidden.checked; render(); });
+      cancel.addEventListener("click", () => finish(null));
+      dlg.addEventListener("cancel", (e) => { e.preventDefault(); finish(null); });
+      ok.addEventListener("click", () => {
+        if (multi) return chosen.length && finish([...chosen]);
+        const v = mode === "dir" ? (pick || data.path) : pick;
+        if (v) finish(v);
+      });
+      dlg.showModal();
+      tbody.replaceChildren(el("tr", {}, el("td", { class: "muted" }, t("picker.loading"))));
+      go(start || "/").then(() => { const f = tbody.querySelector("tr[tabindex]"); if (f) f.focus(); });
+    });
+  }
+
   // ------------------------------------------------------------ 입력 대화상자
   // fields: [{name, label, type: text|password|number|select|multi|checkbox|textarea,
   //           value, options:[{value,label}], required, placeholder, help, attrs}]
@@ -180,7 +375,26 @@ window.LAC = (() => {
           return el("div", { class: "field check" }, el("label", { for: id }, input, " ", f.label),
             f.help ? el("small", { class: "muted" }, f.help) : null);
         }
-        return el("div", { class: "field" }, el("label", { for: id }, f.label, f.required ? " *" : ""), input,
+        let control = input;
+        if (f.pick) {
+          // 경로 선택기: 직접 입력도 그대로 되고, '찾아보기'로 고르면 입력칸을 채운다 (multi 는 한 줄에 하나)
+          const pickBtn = el("button", { type: "button", class: "btn small-btn pick-btn" }, f.pick.label || t("picker.browse"));
+          pickBtn.addEventListener("click", async () => {
+            const multi = f.pick.mode === "multi";
+            const cur = multi ? input.value.split("\n").map((x) => x.trim()).filter(Boolean) : [];
+            let typed = multi ? cur[cur.length - 1] : input.value.trim();
+            // join 을 쓰는 칸(폴더 + 이름)은 입력값이 결과 경로이므로, 그 상위 폴더에서 시작하고 미리 고르지 않는다
+            if (f.pick.join && typed) typed = typed.replace(/\/[^/]*\/?$/, "") || "/";
+            const start = (typeof f.pick.start === "function" ? f.pick.start(values()) : null) || typed || f.pick.start;
+            const r = await (f.pick.open || pickPath)({ ...f.pick, start, selected: cur, current: multi || f.pick.join ? null : typed });
+            if (r == null) return;
+            input.value = multi ? r.join("\n") : (f.pick.join ? f.pick.join(r, values()) : r);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.focus();
+          });
+          control = el("div", { class: `pick-row${f.type === "textarea" ? " top" : ""}` }, input, pickBtn);
+        }
+        return el("div", { class: "field" }, el("label", { for: id }, f.label, f.required ? " *" : ""), control,
           f.help ? el("small", { class: "muted" }, f.help) : null);
       });
       const ok = el("button", { type: "submit", class: `btn ${danger ? "danger-solid" : "primary"}` }, submit);
@@ -388,6 +602,72 @@ window.LAC = (() => {
     });
   })();
 
+  // ------------------------------------------------------------ 화면 설정 쿠키 (서버가 첫 화면부터 적용 → 깜빡임 없음)
+  function setPref(name, value) {
+    document.cookie = `${name}=${value}; path=/; max-age=31536000; SameSite=Strict`;
+  }
+
+  // ------------------------------------------------------------ 다크 모드 (쿠키 lac_theme, 없으면 시스템 설정)
+  (function themeToggle() {
+    const btn = document.getElementById("theme-toggle");
+    if (!btn) return;
+    const root = document.documentElement;
+    const media = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : !!(media && media.matches));
+    const render = () => {
+      const dark = isDark();
+      btn.classList.toggle("is-dark", dark);
+      btn.setAttribute("aria-pressed", String(dark));
+      btn.querySelector(".theme-label").textContent = dark ? btn.dataset.light : btn.dataset.dark;
+      const tip = dark ? btn.dataset.toLight : btn.dataset.toDark;
+      btn.title = tip; btn.setAttribute("aria-label", tip);
+    };
+    btn.addEventListener("click", () => {
+      const next = isDark() ? "light" : "dark";
+      root.dataset.theme = next;
+      setPref("lac_theme", next);
+      render();
+    });
+    if (media && media.addEventListener) media.addEventListener("change", render);
+    render();
+  })();
+
+  // ------------------------------------------------------------ 왼쪽 메뉴 접기·펴기 (쿠키 lac_nav)
+  (function navToggle() {
+    const btn = document.getElementById("nav-toggle");
+    if (!btn) return;
+    const root = document.documentElement;
+    btn.addEventListener("click", () => {
+      const collapsed = root.classList.toggle("nav-collapsed");
+      setPref("lac_nav", collapsed ? "collapsed" : "open");
+      const tip = collapsed ? btn.dataset.expand : btn.dataset.collapse;
+      btn.setAttribute("aria-expanded", String(!collapsed));
+      btn.title = tip; btn.setAttribute("aria-label", tip);
+    });
+  })();
+
+  // ------------------------------------------------------------ 모달: 배경(바깥) 클릭으로 닫기
+  // 취소 버튼·Esc 와 같게 처리한다: cancel 이벤트를 보내므로 입력 대화상자는 '취소'(null)로 끝난다.
+  // 안쪽에서 눌러 바깥에서 뗀 경우(글자 선택 끌기)는 닫지 않는다.
+  (function backdropClose() {
+    let downOn = null;
+    const outside = (dlg, e) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    document.addEventListener("mousedown", (e) => {
+      const d = e.target;
+      downOn = d instanceof HTMLDialogElement && d.open && outside(d, e) ? d : null;
+    });
+    document.addEventListener("click", (e) => {
+      const d = e.target;
+      const ok = d === downOn && d instanceof HTMLDialogElement && d.open && e.detail > 0 && outside(d, e);
+      downOn = null;
+      if (!ok) return;
+      if (d.dispatchEvent(new Event("cancel", { cancelable: true }))) d.close();
+    });
+  })();
+
   return { t, el, chip, getJSON, send, showError, fmt, settings, priv, actionButton, toast, act, form,
-           confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText };
+           confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText, pickPath };
 })();

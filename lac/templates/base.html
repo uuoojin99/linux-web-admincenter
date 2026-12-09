@@ -1,5 +1,7 @@
 <!DOCTYPE html>
-<html lang="{{ lang }}">
+{%- set theme = request.cookies.get('lac_theme') if request.cookies.get('lac_theme') in ('light', 'dark') else '' -%}
+{%- set nav_collapsed = request.cookies.get('lac_nav') == 'collapsed' -%}
+<html lang="{{ lang }}"{% if theme %} data-theme="{{ theme }}"{% endif %}{% if nav_collapsed %} class="nav-collapsed"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -28,6 +30,13 @@
          title="{{ t('lang.switch_title') }}" lang="{{ other_lang }}">
         <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-globe"></use></svg>
         {{ t('lang.switch') }}</a>
+      <button type="button" class="btn theme-toggle" id="theme-toggle"
+              data-dark="{{ t('theme.dark') }}" data-light="{{ t('theme.light') }}"
+              data-to-dark="{{ t('theme.to_dark') }}" data-to-light="{{ t('theme.to_light') }}"
+              title="{{ t('theme.to_dark') }}" aria-label="{{ t('theme.to_dark') }}">
+        <svg class="icon icon-moon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-moon"></use></svg>
+        <svg class="icon icon-sun" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-sun"></use></svg>
+        <span class="theme-label">{{ t('theme.dark') }}</span></button>
       {% if current_user %}
       <details class="menu" id="user-menu">
         <summary class="btn" aria-label="{{ t('menu.label') }}">
@@ -73,11 +82,19 @@
 
   <div class="layout{% if not current_user %} no-nav{% endif %}">
     {% if current_user %}
-    <nav class="sidebar" aria-label="{{ t('nav.label') }}">
+    <nav class="sidebar" id="sidebar" aria-label="{{ t('nav.label') }}">
+      <button type="button" class="nav-toggle" id="nav-toggle" aria-controls="sidebar"
+              aria-expanded="{{ 'false' if nav_collapsed else 'true' }}"
+              data-collapse="{{ t('nav.collapse') }}" data-expand="{{ t('nav.expand') }}"
+              title="{{ t('nav.expand') if nav_collapsed else t('nav.collapse') }}"
+              aria-label="{{ t('nav.expand') if nav_collapsed else t('nav.collapse') }}">
+        <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-chevrons-left"></use></svg>
+      </button>
       {% for m in modules %}
-      <a href="{{ m.path }}" class="nav-item{% if m.id == active_module %} active{% endif %}"
+      {%- set label = t('module.' ~ m.id ~ '.name') %}
+      <a href="{{ m.path }}" class="nav-item{% if m.id == active_module %} active{% endif %}" title="{{ label }}"
          {% if m.id == active_module %}aria-current="page"{% endif %}>
-        <span class="nav-label"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-{{ m.icon }}"></use></svg>{{ m.name }}</span>
+        <span class="nav-label"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-{{ m.icon }}"></use></svg><span class="nav-text">{{ label }}</span></span>
         {% if m.status == 'planned' %}<span class="pill planned">{{ t('status.planned_short') }}</span>{% endif %}
       </a>
       {% endfor %}

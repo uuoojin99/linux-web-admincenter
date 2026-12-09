@@ -6,7 +6,7 @@
   응답·명령 기록·감사 로그(키 이름 passphrase → *** 마스킹)에 남지 않는다.
 - 제공하지 않음: luksFormat(새 볼륨), 기존 디스크 암호화 전환(reencrypt), 키 추가·삭제.
 - GPG: 대칭키(AES256) 암호화. --no-symkey-cache 로 gpg-agent 에 암호를 캐시하지 않는다.
-  결과 파일은 0600 으로 만든다.
+  결과 파일은 0600 으로 만든다. LAC 계정이 대상·출력 폴더에 접근할 수 없으면 폴더 주인 계정으로 실행 (lac.core.userjob).
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import json
 import os
 import re
 
-from lac.core import jobs, ops, privilege, runner
+from lac.core import jobs, ops, privilege, runner, userjob
 from lac.core.jobs import JobError
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
@@ -98,7 +98,26 @@ def _gpg(job, args: list[str], passphrase: str, out: str) -> None:
     os.chmod(out, 0o600)
 
 
+def _owner_gpg(op: str, path, passphrase, output) -> jobs.Job | None:
+    """lac 이 대상을 읽거나 출력 폴더에 쓸 수 없으면 주인 계정 작업으로 (helper 가 있을 때). 아니면 None."""
+    if not (isinstance(path, str) and path.startswith("/")) or (output is not None and not isinstance(output, str)):
+        return None
+    src = os.path.realpath(path)
+    out = os.path.realpath(output) if output else userjob.engine.gpg_output(src, op)
+    if userjob.lac_can(reads=[src], writes=[os.path.dirname(out)]) or not userjob.owner_available():
+        return None
+    if not isinstance(passphrase, str) or "\n" in passphrase or len(passphrase) < (MIN_PASSPHRASE if op == "encrypt" else 1):
+        raise JobError("encryption.passphrase_short" if op == "encrypt" else "encryption.passphrase_required",
+                       str(MIN_PASSPHRASE))
+    return userjob.start_owner_job("encryption", op, {"path": src, "output": out, "passphrase": passphrase},
+                                   label=f"gpg {op} {src}", action=f"crypt.gpg_{op}", target=f"{src} → {out}",
+                                   audit_params={"path": src, "output": out})
+
+
 def gpg_encrypt(path, passphrase, output=None) -> jobs.Job:
+    job = _owner_gpg("encrypt", path, passphrase, output)
+    if job:
+        return job
     src = _path(path)
     out = _path(output, exist=False) if output else src + ".gpg"
     if not isinstance(passphrase, str) or len(passphrase) < MIN_PASSPHRASE or "\n" in passphrase:
@@ -117,6 +136,9 @@ def gpg_encrypt(path, passphrase, output=None) -> jobs.Job:
 
 
 def gpg_decrypt(path, passphrase, output=None) -> jobs.Job:
+    job = _owner_gpg("decrypt", path, passphrase, output)
+    if job:
+        return job
     src = _path(path)
     if output:
         out = _path(output, exist=False)

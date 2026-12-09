@@ -1,17 +1,15 @@
 """Permissions 서비스 계층.
 
-조회: os.lstat / getfacl (LAC 실행 계정이 읽을 수 있는 경로만).
+조회: os.lstat / getfacl. LAC 실행 계정이 읽을 수 없는 디렉터리(예: 0750 사용자 홈)는
+helper 의 읽기 전용 fs.list 로 목록·속성만 조회한다 (ACL 은 LAC 계정이 읽을 수 있을 때만).
 변경: helper perm.chmod / perm.chown / perm.acl. 변경 가능 경로 정책은 helper 의 check_path 를
 그대로 써서 화면에 미리 알려 준다(최종 판단은 root helper 가 다시 한다).
 """
 from __future__ import annotations
 
-import grp
 import os
-import pwd
-import stat
 
-from lac.core import ops, runner
+from lac.core import fs, ops, runner
 from lac.core.privilege import helper_module
 
 MAX_ENTRIES = 500
@@ -28,26 +26,7 @@ def normalize(path) -> str:
     return os.path.normpath(path)
 
 
-def _name(fn, i):
-    try:
-        return fn(i)[0]
-    except KeyError:
-        return str(i)
-
-
-def _info(path: str, st: os.stat_result) -> dict:
-    kind = ("dir" if stat.S_ISDIR(st.st_mode) else "link" if stat.S_ISLNK(st.st_mode)
-            else "file" if stat.S_ISREG(st.st_mode) else "other")
-    d = {"path": path, "name": os.path.basename(path) or "/", "type": kind,
-         "mode": f"{stat.S_IMODE(st.st_mode):04o}", "symbolic": stat.filemode(st.st_mode),
-         "owner": _name(pwd.getpwuid, st.st_uid), "group": _name(grp.getgrgid, st.st_gid),
-         "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "mtime": int(st.st_mtime)}
-    if kind == "link":
-        try:
-            d["target"] = os.readlink(path)
-        except OSError:
-            d["target"] = None
-    return d
+_info = fs.info   # 항목 형식은 경로 선택기(lac.core.fs)·helper fs.list 와 같다
 
 
 def policy(path: str) -> dict:
@@ -89,13 +68,18 @@ def acl(path: str) -> dict:
 
 def inspect(raw: str) -> dict:
     path = normalize(raw)
+    via = "lac"
     try:
-        st = os.lstat(path)
+        info = _info(path, os.lstat(path))
     except FileNotFoundError:
         raise PathError("permissions.not_found")
     except PermissionError:
-        raise PathError("permissions.no_access")
-    info = _info(path, st)
+        # 상위 디렉터리에 들어갈 수 없음 → helper 로 상위 목록을 읽어 이 항목을 찾는다
+        up = fs.helper_list(os.path.dirname(path)) if path != "/" else None
+        info = next((e for e in (up or {}).get("entries", []) if e.get("path") == path), None)
+        if info is None:
+            raise PathError("permissions.no_access")
+        via = "root"
     info["real"] = os.path.realpath(path)
     info["acl"] = acl(path)
     info["policy"] = policy(path)
@@ -104,8 +88,15 @@ def inspect(raw: str) -> dict:
         try:
             names = sorted(os.listdir(path))
         except PermissionError:
-            names, list_error = [], "permissions.no_list"
-        truncated = len(names) > MAX_ENTRIES
+            data = fs.helper_list(path)
+            if data is None:
+                names, list_error = [], "permissions.no_list"
+            else:
+                names, via = [], "root"
+                children = data["entries"][:MAX_ENTRIES]
+                truncated = data["total"] > MAX_ENTRIES
+        if not children:
+            truncated = len(names) > MAX_ENTRIES
         for n in names[:MAX_ENTRIES]:
             p = os.path.join(path, n)
             try:
@@ -113,7 +104,7 @@ def inspect(raw: str) -> dict:
             except OSError:
                 children.append({"path": p, "name": n, "type": "unknown"})
         children.sort(key=lambda c: (c["type"] != "dir", c["name"]))
-    info.update(children=children, truncated=truncated, list_error=list_error,
+    info.update(children=children, truncated=truncated, list_error=list_error, via=via,
                 parent=os.path.dirname(path) if path != "/" else None)
     return info
 

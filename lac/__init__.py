@@ -15,7 +15,7 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 import collectors
-from lac.core import auth, i18n, jobs, privilege, runner, search
+from lac.core import auth, fs, i18n, jobs, privilege, runner, search
 from lac.core.config import VERSION, secret_key
 from lac.modules.registry import BY_ID, MODULES
 
@@ -55,6 +55,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(auth.bp)
     app.register_blueprint(jobs.bp)
     app.register_blueprint(search.bp)
+    app.register_blueprint(fs.bp)
     app.before_request(auth.guard)
 
     _register_modules(app)
