@@ -179,20 +179,19 @@ def send_signal(pid: int, sig: str) -> dict:
         raise PrivilegeError("helper.not_found", f"pid {pid}")
     if _uid(pid) == os.geteuid() and not s["flags"] & PF_KTHREAD:
         from lac.core.privilege import PrivilegeError
-        from flask import request
-        from lac.core.auth import current_user
+        from lac.core.context import who
         params = {"pid": pid, "signal": sig, "name": s["comm"]}
         if _protected_local(pid):
-            audit.record("proc.kill", "denied", user=current_user(), source=request.remote_addr,
+            audit.record("proc.kill", "denied", **who(),
                          target=str(pid), params=params, message="LAC process")
             raise PrivilegeError("helper.protected", f"LAC process {pid}")
         try:
             os.kill(pid, getattr(signal, f"SIG{sig}"))
         except OSError as exc:
-            audit.record("proc.kill", "failure", user=current_user(), source=request.remote_addr,
+            audit.record("proc.kill", "failure", **who(),
                          target=str(pid), params=params, message=exc.strerror)
             raise PrivilegeError("helper.failed", exc.strerror or str(exc))
-        audit.record("proc.kill", "success", user=current_user(), source=request.remote_addr,
+        audit.record("proc.kill", "success", **who(),
                      target=str(pid), params=params, command=[f"kill -{sig} {pid}"])
         return {"commands": [["kill", f"-{sig}", str(pid)]]}
     return ops.perform("proc.kill", {"pid": pid, "signal": sig}, target=f"{pid} ({s['comm']})")

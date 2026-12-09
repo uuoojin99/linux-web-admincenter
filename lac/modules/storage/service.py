@@ -50,7 +50,9 @@ def mounts() -> list[dict]:
 def fstab() -> list[dict]:
     rows = []
     try:
-        for line in open("/etc/fstab", encoding="utf-8", errors="replace"):
+        with open("/etc/fstab", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        for line in lines:
             p = line.split()
             if len(p) >= 3 and not p[0].startswith("#"):
                 rows.append({"spec": p[0], "target": p[1], "fstype": p[2], "options": p[3] if len(p) > 3 else ""})

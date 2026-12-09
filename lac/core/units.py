@@ -63,10 +63,6 @@ def record_once(action: str, job: dict) -> None:
         return
     seen.add(job["unit"])
     write_private(path, json.dumps(sorted(seen)[-300:]))
-    try:
-        from .auth import current_user
-        user = current_user()
-    except RuntimeError:
-        user = None
-    audit.record(action, "success" if job["state"] == "success" else "failure", user=user,
+    from .context import who
+    audit.record(action, "success" if job["state"] == "success" else "failure", **who(),
                  target=job["unit"], message=f"{job['command']} → exit {job['exit_status']}"[:500])

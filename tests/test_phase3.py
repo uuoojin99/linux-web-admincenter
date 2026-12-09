@@ -82,7 +82,24 @@ class HelperPlanTest(unittest.TestCase):
             self.assertCode("helper.protected", "user.modify", {"name": ME, "groups": []})
             self.assertCode("helper.protected", "group.remove_member", {"group": "sudo", "user": ME})
         # 다른 사람이 호출한 것으로 가정하면 (helper 실행 계정이 아님) 계획은 만들어진다
-        self.assertEqual(plan("user.lock", {"name": ME}, invoker="someone-else")[0].argv[-1], ME)
+        with mock.patch.object(H, "_read_protected", return_value=set()):
+            self.assertEqual(plan("user.lock", {"name": ME}, invoker="someone-else")[0].argv[-1], ME)
+
+    def test_protected_admins_file(self):
+        """Phase 8: 서비스 계정(lac)이 helper 를 불러도 /etc/lac/protected-users 의 관리자는 보호된다."""
+        with mock.patch.object(H, "_read_protected", return_value={ME}):
+            self.assertCode("helper.protected", "user.delete", {"name": ME}, invoker="lac")
+            self.assertCode("helper.protected", "user.lock", {"name": ME}, invoker="lac")
+            self.assertCode("helper.protected", "user.modify", {"name": ME, "shell": "/usr/sbin/nologin"}, invoker="lac")
+            if any(ME in g["members"] for n, g in H._groups().items() if n == "sudo"):
+                self.assertCode("helper.protected", "group.remove_member", {"group": "sudo", "user": ME}, invoker="lac")
+        # 파일이 root 소유가 아니거나 다른 사람이 쓸 수 있으면 믿지 않는다
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", delete=False) as f:
+            f.write(f"# c\n{ME}\nBad Name\n")
+        self.addCleanup(os.unlink, f.name)
+        self.assertEqual(H._read_protected(f.name), set() if os.geteuid() != 0 else {ME})
+        self.assertEqual(H._read_protected("/nonexistent/x"), set())
 
     def test_password_and_unlock_plan(self):
         steps = plan("user.password", {"name": ME, "password": "new-pass-123", "expire": True})

@@ -76,6 +76,8 @@ def build_args(q: dict) -> list[str]:
             raise LogQueryError("logs.invalid_cursor")
         args += ["--after-cursor", cursor]
     else:
+        # systemd 249 는 --since 와 -n 을 함께 주면 기간의 '처음' N줄을 준다 → -r 로 최근 N줄을 받고 query() 에서 되돌린다
+        args += ["-r"]
         since = q.get("since") or ""
         if since and since not in SINCE:
             raise LogQueryError("logs.invalid_since")
@@ -103,13 +105,14 @@ def _msg(v) -> str:
 def query(q: dict) -> dict:
     args = build_args(q)
     res = runner.run("journalctl", args, check=False, timeout=20)
-    entries, cursor = [], q.get("cursor") or None
+    entries, cursor, first_cursor = [], q.get("cursor") or None, None
     for line in res.stdout.splitlines():
         try:
             e = json.loads(line)
         except ValueError:
             continue
         cursor = e.get("__CURSOR", cursor)
+        first_cursor = first_cursor or e.get("__CURSOR")
         entries.append({
             "ts": int(e.get("__REALTIME_TIMESTAMP", 0)) // 1000,
             "priority": int(e["PRIORITY"]) if str(e.get("PRIORITY", "")).isdigit() else None,
@@ -118,6 +121,9 @@ def query(q: dict) -> dict:
             "unit": _msg(e.get("_SYSTEMD_UNIT") or ""),
             "message": _msg(e.get("MESSAGE"))[:4000],
         })
+    if "-r" in args:  # 최근 N줄을 시간순(오래된 것 → 최근)으로, 이어 읽기 커서는 가장 최근 항목
+        entries.reverse()
+        cursor = first_cursor or q.get("cursor") or None
     error = None
     if res.returncode not in (0, 1) and not entries:
         error = res.stderr.strip()[:300]

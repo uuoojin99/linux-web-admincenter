@@ -1,0 +1,16 @@
+#!/bin/sh
+# LAC TUI 실행기 - deploy/install-service.sh 가 /usr/local/bin/lac-tui 로 설치한다.
+# 서비스 계정 lac 으로 TUI 를 띄운다 (웹과 같은 데이터 /var/lib/lac, 같은 helper 권한).
+# 관리자 본인 계정으로 실행하면 sudo 가 본인 비밀번호를 묻는다. 실행한 사람은 감사 로그의 sudo_user 로 남는다.
+set -eu
+cd /
+if [ "$(id -u)" = 0 ]; then
+    echo "root 로 실행하지 마세요. 관리자 본인 계정으로 실행하세요 (sudo 비밀번호를 묻습니다)." >&2
+    exit 2
+fi
+if [ "$(id -un)" = lac ]; then
+    exec /usr/bin/env LAC_HOME=/var/lib/lac PYTHONPATH=/opt/lac PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m lac.tui "$@"
+fi
+exec sudo -u lac -- /usr/bin/env HOME=/var/lib/lac LAC_HOME=/var/lib/lac PYTHONPATH=/opt/lac PYTHONDONTWRITEBYTECODE=1 \
+    SSH_CONNECTION="${SSH_CONNECTION:-}" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-xterm}" \
+    /usr/bin/python3 -m lac.tui "$@"

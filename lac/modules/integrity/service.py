@@ -200,12 +200,8 @@ def delete_baseline(name: str) -> None:
 
 
 def _who() -> dict:
-    try:
-        from flask import request
-        from lac.core.auth import current_user
-        return {"user": current_user(), "source": request.remote_addr}
-    except RuntimeError:
-        return {}
+    from lac.core.context import who
+    return who()
 
 
 def history(limit: int = 100) -> list[dict]:

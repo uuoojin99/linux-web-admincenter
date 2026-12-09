@@ -5,7 +5,7 @@
   (웹에서 최초 계정을 만들게 하면 먼저 접속한 사람이 가로챌 수 있으므로 제공하지 않음)
 - 세션: HttpOnly, SameSite=Strict, 절대 만료 8시간, 유휴 30분.
 - CSRF: GET/HEAD/OPTIONS 외 모든 요청에 세션 토큰 필요(폼 csrf_token 또는 X-CSRF-Token 헤더).
-- 로그인 실패 5회 → 해당 IP 5분 잠금. 성공/실패/잠금은 감사 로그에 기록(비밀번호 제외).
+- 로그인 실패 5회 → 해당 IP 5분 잠금(lockout.py, 파일 저장 - 재시작해도 유지). 성공/실패/잠금은 감사 로그에 기록(비밀번호 제외).
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from flask import (Blueprint, abort, jsonify, redirect, render_template, request
                    url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import audit
+from . import audit, lockout
 from .config import lac_home, write_private
 from .i18n import safe_next, t
 
@@ -29,12 +29,10 @@ bp = Blueprint("auth", __name__)
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 MIN_PASSWORD_LEN = 10
 IDLE_TIMEOUT = 30 * 60
-MAX_FAILS = 5
-LOCK_SECONDS = 5 * 60
+from .lockout import LOCK_SECONDS, MAX_FAILS  # noqa: E402  (기존 이름 유지)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_ENDPOINTS = {"auth.login", "i18n.set_lang", "static"}
 
-_FAILS: dict[str, list[float]] = {}  # ip -> [실패 횟수, 첫 실패 시각]
 _DUMMY_HASH = generate_password_hash("lac-dummy-password")
 
 
@@ -124,13 +122,7 @@ def guard():
 
 # ---------------------------------------------------------------- 라우트
 def _locked(ip: str) -> bool:
-    rec = _FAILS.get(ip)
-    if not rec:
-        return False
-    if time.time() - rec[1] > LOCK_SECONDS:
-        _FAILS.pop(ip, None)
-        return False
-    return rec[0] >= MAX_FAILS
+    return lockout.locked(f"web:{ip}")
 
 
 @bp.route("/login", methods=["GET", "POST"])
@@ -147,7 +139,7 @@ def login():
             audit.record("auth.login", "denied", user=username or None, source=ip,
                          message="locked")
         elif verify(username, password):
-            _FAILS.pop(ip, None)
+            lockout.clear(f"web:{ip}")
             session.clear()
             session.permanent = True
             session["user"] = username
@@ -156,8 +148,7 @@ def login():
             audit.record("auth.login", "success", user=username, source=ip)
             return redirect(safe_next(request.args.get("next")))
         else:
-            rec = _FAILS.setdefault(ip, [0, time.time()])
-            rec[0] += 1
+            lockout.fail(f"web:{ip}")
             error = t("auth.failed")
             audit.record("auth.login", "failure", user=username or None, source=ip)
     return render_template("login.html", error=error, has_admin=has_admin(),

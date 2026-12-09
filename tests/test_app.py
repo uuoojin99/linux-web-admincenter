@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 _TMP = tempfile.TemporaryDirectory()
 os.environ["LAC_HOME"] = _TMP.name
+os.environ["LAC_AUDIT_SYSLOG"] = "0"  # 테스트 기록을 시스템 저널에 남기지 않음
 
 from lac import create_app  # noqa: E402
 from lac.core import audit, auth, i18n, privilege, runner  # noqa: E402
@@ -42,7 +43,8 @@ class Base(unittest.TestCase):
         cls.app = create_app({"TESTING": True})
 
     def setUp(self):
-        auth._FAILS.clear()
+        from lac.core import lockout
+        lockout.reset()
         self.c = self.app.test_client()
 
     def login(self, client=None, password=PASSWORD):

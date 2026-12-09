@@ -102,7 +102,8 @@ def repos() -> list[dict]:
     rows = []
     for path in ["/etc/apt/sources.list"] + sorted(glob.glob("/etc/apt/sources.list.d/*.list")):
         try:
-            lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+            with open(path, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
         except OSError:
             continue
         for line in lines:
@@ -116,7 +117,8 @@ def repos() -> list[dict]:
                              "enabled": enabled})
     for path in sorted(glob.glob("/etc/apt/sources.list.d/*.sources")):
         try:
-            text = open(path, encoding="utf-8", errors="replace").read()
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
         except OSError:
             continue
         for block in text.split("\n\n"):
@@ -171,12 +173,8 @@ def _record_once(job: dict) -> None:
         return
     seen.add(job["unit"])
     write_private(path, json.dumps(sorted(seen)[-200:]))
-    try:
-        from lac.core.auth import current_user
-        user = current_user()
-    except RuntimeError:
-        user = None
-    audit.record("pkg.job_result", "success" if job["state"] == "success" else "failure", user=user,
+    from lac.core.context import who
+    audit.record("pkg.job_result", "success" if job["state"] == "success" else "failure", **who(),
                  target=job["unit"], message=f"{job['command']} → exit {job['exit_status']}")
 
 

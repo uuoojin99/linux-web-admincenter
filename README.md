@@ -3,6 +3,7 @@
 Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한국어와 영어를 지원합니다.
 요청서의 18개 관리 모듈을 단계(Phase)별로 구현하고 있습니다.
 
+
 ## 진행 현황
 
 | Phase | 내용 | 상태 |
@@ -13,8 +14,8 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 | 4 | Firewall, Packages, Scheduler(cron), Storage | **완료** (2026-12-08, 실제 변경 검증 통과. 검증에서 발견한 버그 4건 수정 후 재검증. 방화벽 켜기·끄기와 전체 업그레이드는 실행 검증 제외) |
 | 5 | Encryption, Compression, Backup, Integrity | **완료** (2026-12-08 실제 검증 71/71. 백업 설정 삭제 시 잠금 파일 정리 수정분은 helper 재설치 필요) |
 | 6 | Command Guide, Audit, 통합 검색, 작업 이력 | **완료** (2026-12-08. 모두 조회 기능이라 helper 변경·실제 시스템 변경 검증 없음. 자동 테스트 148개·브라우저 확인) |
-| 7 | TUI | 계획 설명 완료 (2026-12-08), 승인 대기 |
-| 8 | 통합 테스트 및 안정화 | 예정 |
+| 7 | TUI (`python3 -m lac.tui`) | **완료** (2026-12-09. 자동 테스트 198개. tmux 실제 화면에서 실제 변경 검증: 사용자 생성·잠금·삭제, 그룹 생성·구성원 추가/제외·삭제, ufw 49999/tcp 추가·삭제, 시험 사용자 crontab 추가·중지·삭제, 백업 설정·실행·내용·복구·파일 삭제·설정 삭제, /tmp 압축·해제·무결성 → 모두 원상 복구. 검증 중 버그 2건(백업 화면 데이터 키, cron 감사 interface 가 web 으로 고정) 수정. Network 변경은 조회만) |
+| 8 | 통합 테스트 및 안정화, 운영 설치(systemd·전용 계정) | **완료** (2026-12-09. 자동 테스트 223개. 운영 설치 후 최소 실제 검증(사용자 선택): lac 계정 → helper 로 시험 사용자 생성·삭제, 관리자 guru 잠금 거부, journald 사본·sudo_user 기록. **웹 로그인, 서비스 중지·시작·재시작, 재부팅 후 자동 시작은 실제로 확인하지 않음**) |
 
 ### 모듈별 상태
 
@@ -27,7 +28,7 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 | Network | **구현 완료** | 인터페이스·IP·서브넷·게이트웨이·DNS·라우팅 조회, 인터페이스 up/down, IP(DHCP/고정)·DNS 변경 |
 | Processes | **구현 완료** | 프로세스 목록(top 방식 CPU %)·상세, LISTEN 포트, 연결, 신호 전송(종료) |
 | Services | **구현 완료** | 목록·상태 필터·상세·최근 로그, 시작·중지·재시작, 부팅 시 자동 실행 켜기/끄기 |
-| Logs | **구현 완료** (조회 전용) | 시스템·인증·커널·서비스별 로그, 중요도·기간·검색 필터, 실시간 모니터링 |
+| Logs | **구현 완료** (조회 전용) | 시스템·인증·커널·서비스별 로그, 중요도·기간·검색 필터, 실시간 모니터링. 2026-12-09 수정: 기간을 고르면 최근이 아니라 그 기간의 처음 N줄이 나오던 문제(systemd 249 의 `--since`+`-n` 동작) → `-r` 로 최근 N줄을 받아 시간순으로 표시 |
 | Firewall | **구현 완료** (실제 변경 검증 통과) | UFW 상태·기본 정책·규칙 조회, 규칙 추가(허용·차단·거부·제한, 포트·범위, 프로토콜, 출발지)·삭제, 켜기·끄기, SSH 접속 보호 |
 | Packages | **구현 완료** (실제 변경 검증 통과) | 설치 목록·검색·상세, 업그레이드 가능 목록, 저장소 목록, 설치·삭제·완전 삭제·업그레이드·목록 갱신(모의 실행 확인 → 백그라운드 작업 + 진행 로그) |
 | Scheduler | **구현 완료** (실제 변경 검증 통과) | 사용자별 crontab(root 포함)·다음 실행 시각, 추가·수정·삭제·일시 중지, 주기 미리보기, 시스템 cron 조회, 실행 이력 |
@@ -47,38 +48,172 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 > Phase 4 모듈(Firewall·Packages·Scheduler·Storage)도 실제 변경 검증을 마쳤습니다. 단 **방화벽 켜기·끄기와 전체 업그레이드는 실제로 실행해 보지 않았습니다.**
 > 설치된 helper 가 저장소 버전과 다르면 화면 상단에 "helper 를 다시 설치해야 합니다" 안내가 나옵니다. 단 **Network 의 IP·DNS 변경은 SSH 접속이 끊길 위험이 있어 실제로 실행해 보지 않았습니다** (입력 검증과 실행 계획만 테스트됨).
 
-## 확인된 개발 환경 (2026-12-07)
+## 설치
 
-| 항목 | 값 |
+### 운영 설치 (Phase 8 권장 방식)
+
+관리자 본인 계정으로 **서버 터미널에서** 한 번 실행합니다 (sudo 비밀번호가 필요합니다). 다시 실행하면 코드만 갱신됩니다.
+
+```bash
+cd ~/linux-web-admin
+# 개발 서버(python3 app.py)가 켜져 있으면 먼저 끕니다 (5000 번을 쓰고 있으면 설치가 멈춥니다)
+sudo sh deploy/install-service.sh
+```
+
+| 단계 | 내용 |
 |---|---|
-| OS / 커널 | Ubuntu 22.04.5 LTS / 6.8.0-149-generic |
-| Python | 3.10.12 |
-| IP | lo 127.0.0.1, ens33 192.168.111.100/24 |
-| 실행 계정 | guru (uid=1000, 일반 사용자) |
-| 라이브러리 | Flask 2.0.1, Jinja2 3.0.3, Werkzeug 2.0.2 (모두 apt). Phase 1~3 에서 추가 설치 없음 |
-| 네트워크 관리 | NetworkManager (netplan → NM), 연결 "유선 연결 1" (ens33, 고정 IP) |
-| systemd / iproute2 | 249 / 5.15 (`ip -j` JSON 출력 사용) |
-| 로그 접근 | guru 가 adm 그룹 → journal 전체 읽기 가능 |
-| 미설치 도구 | cryptsetup (Encryption 모듈에 필요, 설치 시 승인 필요) |
+| waitress | `apt-get install python3-waitress` (없을 때만) |
+| 계정 `lac` | 시스템 계정, 로그인 불가(`/usr/sbin/nologin`), 홈 = `/var/lib/lac`, `systemd-journal` 그룹(로그 조회) |
+| 코드 `/opt/lac` | 저장소의 `app.py`·`collectors.py`·`lac/`·`helper/` 복사, root 소유 0755/0644 (lac 은 읽기만) |
+| 데이터 `/var/lib/lac` | lac 소유 0700. 비어 있으면 실행한 관리자의 `~/.config/lac` 를 **복사** (관리자 계정·감사 로그·작업 이력·무결성 기준선, 원본은 그대로) |
+| helper | `helper/install.sh lac` → `/etc/sudoers.d/lac` 대상이 lac 으로 바뀜. 실행한 관리자를 `/etc/lac/protected-users` 에 등록 (helper 가 그 계정을 잠금·삭제·sudo 제외하지 않음) |
+| 서비스 | `/etc/systemd/system/lac-web.service` 설치·enable·시작 (127.0.0.1:5000) |
+| TUI 실행기 | `/usr/local/bin/lac-tui` |
 
-## 구조
+설치 뒤에는 sudoers 대상이 lac 으로 바뀌므로, 본인 계정으로 띄운 `python3 app.py` 에서는 변경 기능이 비활성(helper 미허용)으로 나옵니다.
+
+### 개발 방식 (설치 없이)
+
+```bash
+python3 -m lac.cli set-password admin   # 최초 1회: 관리자 계정 생성 (비밀번호 10자 이상), 데이터는 ~/.config/lac
+sudo sh helper/install.sh               # 변경 기능을 쓰려면: helper 를 본인 계정 대상으로 설치
+python3 app.py                          # http://127.0.0.1:5000 (waitress 가 있으면 waitress, LAC_SERVER=dev 로 개발 서버)
+python3 -m lac.tui                      # TUI
+```
+
+## 운영
+
+```bash
+systemctl status lac-web                 # 상태
+sudo systemctl restart lac-web           # 재시작 (stop / start)
+journalctl -u lac-web -f                 # 서버 로그
+journalctl -t lac-audit                  # 감사 기록 요약 사본 (root 소유 저널)
+sudo -u lac env LAC_HOME=/var/lib/lac PYTHONPATH=/opt/lac python3 -m lac.cli check      # 읽기 전용 점검
+sudo -u lac env LAC_HOME=/var/lib/lac PYTHONPATH=/opt/lac python3 -m lac.cli set-password <이름>   # 관리자 추가·비밀번호 변경
+sudo -u lac env LAC_HOME=/var/lib/lac PYTHONPATH=/opt/lac python3 -m lac.cli audit -n 20
+```
+
+| 위치 | 내용 |
+|---|---|
+| `/var/lib/lac/` | admins.json(비밀번호 해시), secret_key, audit.jsonl(+ 로테이션 .1~), jobs.json, login_fails.json, 무결성 기준선, exports/ — 이 디렉터리를 백업하세요 |
+| `/etc/lac/` | backup.d/(백업 설정, root 0700), protected-users |
+| `/var/backups/lac/` | 백업 파일·복구본 (root 0700) |
+| `/opt/lac/` | 코드 (갱신: 저장소에서 `sudo sh deploy/install-service.sh` 다시 실행) |
+
+- 원격 접속: `ssh -L 5000:127.0.0.1:5000 <계정>@<서버>` 후 브라우저에서 http://127.0.0.1:5000
+- 서버는 실패하면 3초 뒤 다시 시작합니다(`Restart=on-failure`). 백그라운드 압축·GPG·무결성 작업은 서버를 다시 시작하면 중단됩니다(패키지·백업은 systemd 작업이라 계속).
+
+## 사용
+
+### 웹
+
+- http://127.0.0.1:5000 → LAC 관리자 계정으로 로그인. 왼쪽 메뉴의 18개 모듈, 머리글 통합 검색(`/` 키).
+- 언어는 우측 상단 버튼으로 바꿉니다. 선택한 언어는 쿠키로 1년 동안 유지되고, 메뉴·버튼·안내·오류 메시지 전체에 적용됩니다.
+- 30분 동안 아무 작업이 없으면 로그아웃됩니다. 삭제 등 위험 작업은 대상 이름을 입력해야 진행됩니다.
+
+### TUI
+
+```bash
+lac-tui                       # 운영 설치: lac 계정으로 실행 (본인 sudo 비밀번호를 묻습니다)
+python3 -m lac.tui            # 개발 방식. --lang en 으로 영어, 화면에서 L 키로 전환
+```
+
+- lac-tui 로 실행한 변경은 감사 로그에 `os_user=lac`, `sudo_user=<실행한 사람>` 으로 남습니다.
+
+- 웹과 같은 LAC 관리자 계정으로 로그인합니다. 5회 실패하면 5분 잠김(출발지별, 파일에 저장되어 다시 켜도 유지).
+- 15분 동안 입력이 없으면 잠기고 다시 로그인해야 합니다. 최소 터미널 크기 80×24. root 로는 실행되지 않습니다.
+- 감사 로그에는 `interface=tui`, 출발지는 SSH 접속이면 `SSH_CONNECTION` 의 IP, 아니면 `local` 로 남습니다.
+- 키: ↑↓/PgUp/PgDn 이동, Enter 열기·상세, Tab/Esc 메뉴↔본문, `r` 새로 고침, `v` 보기(탭) 바꾸기, `/` 필터, `o`/`O` 정렬,
+  Ctrl+F 통합 검색, `L` 언어, `?` 도움말, `q` 종료. 모듈별 작업 키는 화면 맨 아래 줄에 표시됩니다.
+- 변경은 웹과 같은 `service → ops.perform → root helper` 경로만 쓰고, 끝나면 실행한 명령을 보여 줍니다. 삭제 등은 대상 이름을 입력해야 진행됩니다.
+- Network 는 TUI 에서 **조회만** 합니다 (SSH 연결이 끊길 위험). Audit 내보내기는 실행 계정의 홈에 파일(0600)로 저장합니다. 운영 설치(lac 계정)에서는 `/var/lib/lac/exports/` 입니다(`sudo -u lac ls /var/lib/lac/exports`).
+- 압축·암호화(GPG)·무결성 작업은 TUI 프로세스 안의 스레드로 실행되므로, 끝나기 전에 TUI 를 끄면 중단됩니다(종료할 때 경고). 패키지·백업 작업은 helper 의 systemd 작업이라 계속됩니다.
+
+## 제거
+
+```bash
+sudo sh deploy/uninstall-service.sh          # 서비스·/opt/lac·lac-tui 삭제, helper 를 본인 계정 대상으로 재설치 (개발 방식으로 돌아감)
+sudo sh deploy/uninstall-service.sh --purge  # + lac 계정과 /var/lib/lac 삭제 (감사 로그도 지워짐)
+sudo sh helper/uninstall.sh                  # helper·sudoers·백업 예약까지 완전 제거
+```
+
+- `/etc/lac`, `/var/backups/lac`(백업 설정·백업 파일)는 어느 스크립트도 지우지 않습니다. 필요 없으면 직접 지웁니다.
+- `~/.config/lac`(설치 때 복사한 원본)도 그대로 남습니다.
+
+## 보안 설계
+
+
+
+### 웹·TUI
+
+- **실행 계정**: 웹서버·TUI·CLI는 root로 실행하면 바로 종료됩니다. 운영 설치에서는 로그인할 수 없는 전용 계정 `lac` 으로 실행합니다.
+- **인증**: LAC 전용 관리자 계정을 씁니다. 비밀번호는 PBKDF2 해시로만 저장되고(`<데이터>/admins.json`, 0600), 계정은 **CLI로만** 만들 수 있습니다.
+- **세션**: HttpOnly, SameSite=Strict, 최대 8시간, 30분 동안 아무 작업이 없으면 만료됩니다.
+- **CSRF**: GET이 아닌 모든 요청에 토큰이 필요합니다.
+- **로그인 잠금**: 로그인에 5번 실패하면 해당 출발지(웹: IP, TUI: SSH IP 또는 local)를 5분간 잠급니다. `<데이터>/login_fails.json` 에 저장되어 재시작해도 유지됩니다.
+- **명령 실행**: 허용 목록에 있는 명령만 절대경로로 실행하고, Shell은 거치지 않습니다. 사용자 입력은 인자 검증을 통과한 것만 씁니다.
+- **root 권한 작업**: `sudoers`에서 helper **하나만** NOPASSWD로 허용합니다(`/usr/local/libexec/lac/lac-helper`). 자세한 내용은 아래 [root helper](#root-helper-설치-phase-3) 절을 보세요. 설치 전에는 변경 작업이 모두 `priv.unavailable` 오류로 거부되고 감사 로그에 `denied`로 남습니다.
+- **감사 로그**: `<데이터>/audit.jsonl`에 시각, 관리자, OS 계정, 실제 실행자(sudo_user: lac-tui 를 실행한 사람), 인터페이스, 출발지 IP, 작업, 대상, 파라미터, 실행한 명령, 결과(success/failure/denied)를 기록합니다. 비밀번호와 토큰 값은 기록하지 않습니다(`***`). 모든 변경 작업은 성공·실패·거부와 관계없이 기록됩니다.
+- **위험 작업 확인**: 삭제와 IP·DNS 변경은 대상 이름을 직접 입력해야 진행됩니다. 중지·비활성화·종료 같은 작업도 확인 창을 거칩니다.
+- **브라우저 보안**: CSP는 `script-src 'self'`(인라인 스크립트 없음), X-Frame-Options DENY입니다. 모든 화면 값은 textContent로 넣습니다.
+- **감사 사본 (journald)**: 기록마다 요약(관리자·OS 계정·sudo_user·인터페이스·출발지·작업·대상·결과)을 syslog `authpriv`, 태그 `lac-audit` 로 보냅니다. 저널은 root 소유라 LAC 계정이 고칠 수 없습니다. 파라미터·명령·메시지는 보내지 않습니다. `journalctl -t lac-audit` 로 확인합니다.
+- **HTTPS**: 적용하지 않았습니다. 그래서 127.0.0.1 에만 바인딩하고, 원격에서는 SSH 터널로 접속합니다 (`ssh -L 5000:127.0.0.1:5000 <계정>@<서버>`). `LAC_HOST=0.0.0.0` 같은 외부 공개는 승인 없이 쓰지 않습니다.
+
+### root helper
+
+변경 기능과 일부 조회(비밀번호 상태, 전체 소켓-프로세스 매핑, root 파일 해시 등)는 root helper 를 거칩니다.
+`/etc/sudoers.d/lac` 에서 LAC 실행 계정(운영: `lac`, 개발: 본인 계정)에게 helper **하나만** 비밀번호 없이 허용합니다.
+
+
+- **단일 진입점**: `sudo -n /usr/local/libexec/lac/lac-helper <action>`. 파라미터는 stdin JSON (명령행·프로세스 목록에 노출되지 않음).
+- **격리 실행**: `#!/usr/bin/python3 -I` (환경변수·사용자 site-packages 무시), lac 패키지를 import 하지 않음, 고정 PATH·`LC_ALL=C`, `shell=False`, 절대경로.
+- **이중 검증**: 웹 계층 검증과 별개로 helper 가 모든 값을 다시 검사합니다. 검증 후 "실행 계획"을 만들고 그대로만 실행합니다.
+- **비밀번호**: `chpasswd`의 stdin 으로만 전달. 응답·감사 로그에는 `<이름:***>`로 남습니다. `/etc/shadow` 조회는 상태(설정/잠김/없음/빈 값)와 날짜만 돌려주고 해시는 내보내지 않습니다.
+- **웹서버 자기 확인**: helper 파일과 모든 상위 디렉터리가 root 소유이고 그룹·기타 쓰기 권한이 없을 때만 호출합니다.
+
+| 작업 | 보호 규칙 (helper 가 거부) |
+|---|---|
+| 사용자 | root·시스템 계정(UID_MIN~UID_MAX 밖) 변경 불가. helper 를 호출한 계정과 `/etc/lac/protected-users` 의 관리자 계정(root 소유일 때만 믿음)은 삭제·비활성화·로그인 불가 셸 지정·sudo/adm 그룹 제거 불가. 셸은 /etc/shells 또는 nologin 만 |
+| 그룹 | 시스템 그룹(GID_MIN 미만)은 삭제·이름 변경 불가(구성원 변경만 가능). 사용자의 기본 그룹은 삭제 불가 |
+| 권한 | 경로는 realpath 로 해석한 뒤 검사(심볼릭 링크 우회 차단). /proc /sys /dev /run /boot /usr /bin /sbin /lib* /snap, /etc/shadow·gshadow·passwd·group·sudoers(.d)·pam.d·security·ssh·systemd, /root/.ssh, helper 자신은 변경 불가. /, /etc, /home, /var 같은 최상위 디렉터리 자체도 불가. 재귀(-R)는 /home /srv /opt /var/www /tmp /mnt /media 아래만. setuid/setgid 비트 불가 |
+| 프로세스 | PID 1·2, 커널 스레드, helper 를 호출한 LAC 서버 프로세스 체인은 종료 불가. 신호는 TERM·KILL·HUP·INT·STOP·CONT 만 |
+| 서비스 | 유닛 이름 형식 검사, 존재(loaded)하는 유닛만. dbus·journald·logind·udevd·ssh·NetworkManager·networkd·resolved·polkit·lac 는 중지·비활성화 불가(재시작 가능). static·masked·템플릿 유닛 제어 불가 |
+| 방화벽 | sshd 실제 포트(`sshd -T`) 기준: SSH 포트를 막는 규칙 추가, 방화벽이 켜져 있을 때 마지막 SSH 허용 규칙 삭제, SSH 허용 규칙 없이 켜기는 거부. 삭제는 `ufw show added` 에 있는 규칙만(목록에 없으면 conflict). 추가는 들어오는(in) 규칙만 |
+| 패키지 | 이름 형식 검사, 실행 전 `apt-get -s` 모의 실행. Essential·required·important 패키지, 실행 중 커널, sudo·python3·openssh-server·ufw 등은 직접 또는 의존성으로 삭제되는 경우 모두 거부. 작업은 `systemd-run` 일시 유닛(`lac-pkg-<시각>`)으로 한 번에 하나만 (실행 중이면 busy). 웹 서버 쪽 `apt-get` 은 `-s`(모의 실행)만 허용 |
+| cron | root 와 일반 사용자(UID_MIN 이상)만 변경, 시스템 계정은 조회만. 줄 형식(주기 필드·키워드), 크기(64KB·1000줄) 검사. 읽은 시점의 sha256 과 다르면 저장 거부(다른 편집과 충돌 방지). root 는 매번 'root' 입력 확인 |
+| 무결성 (root 읽기) | 읽기 전용, 해시만 돌려줌(내용 없음). /proc·/sys·/dev·/run 불가, 디렉터리는 / 자체 불가, 50,000개·파일당 4 GiB 까지 |
+| LUKS | 조회는 luksDump(헤더 메타데이터, 키 없음)만. 열기: LUKS 장치만, 매핑 이름 형식 검사, 이미 열린 장치·있는 이름 거부, 암호는 stdin 으로만(`--tries 1`, 틀리면 `helper.bad_secret`). 닫기: dm-crypt 매핑만, 마운트·스왑·상위 장치가 쓰는 중이면 거부. luksFormat·reencrypt·키 추가/삭제 없음 |
+| 백업 | 설정은 /etc/lac/backup.d(root 0600), 예약은 /etc/cron.d/lac-backup 하나만 관리. 백업 경로: /, /proc, /sys, /dev, /run, /var/backups/lac 불가. 저장 위치: /var/backups/lac·/mnt·/media 아래만(심볼릭 링크 불가), 백업 파일 0600. 같은 설정 동시 실행 불가(잠금). 복구는 /var/backups/lac/restore·/srv·/mnt·/media·/home/<사용자>/ 아래의 새 디렉터리 또는 빈 디렉터리로만(0700), 원래 위치 덮어쓰기 없음. 백업 파일 이름은 `<설정>-YYYYmmdd-HHMMSS.tar.*` 형식만 다룸 |
+| 디스크 | 마운트 위치는 /mnt·/media 아래만(심볼릭 링크 불가, 빈 디렉터리 또는 새로 만듦), 허용 파일시스템만(ext2/3/4·xfs·btrfs·vfat·exfat·ntfs·iso9660·udf), 항상 nosuid,nodev. 이미 마운트된 장치 불가. 해제는 /mnt·/media 아래만 |
+| 네트워크 | lo 변경 불가, 기본 경로가 지나는 인터페이스는 down 불가. IP·DNS 변경은 NetworkManager 관리 인터페이스만, 인터페이스 이름 확인 입력 필수, 주소·게이트웨이(같은 서브넷)·DNS(최대 3개) 형식 검사 |
+
+## 코드 구조
 
 ```
-app.py                     실행 진입점 (root 실행 거부, 기본 127.0.0.1:5000)
+app.py                     실행 진입점 (root 실행 거부, 기본 127.0.0.1:5000, waitress 있으면 waitress)
 collectors.py              getent/id/ip 수집 (기존 코드 유지, Users·Groups·Dashboard 가 사용)
 lac/
   __init__.py              create_app(): 모듈 자동 등록, 보안 헤더, 오류 처리(다국어)
-  cli.py                   관리 CLI (관리자 계정, 감사 로그 조회)
+  cli.py                   관리 CLI (관리자 계정, 감사 로그 조회, check 점검)
+  tui/                     ── TUI (Phase 7, curses, 설치 필요 없음)
+    __main__.py            진입점 (root 실행 거부, 터미널 확인, 관리자 계정 확인)
+    app.py                 로그인·5회 잠금·15분 무입력 잠금, 화면 배치, 목록·필터·정렬, 통합 검색, 변경 실행
+    widgets.py             대화상자 (양식·이름 입력 확인·예/아니요·목록 선택·텍스트 보기·작업 감시)
+    term.py                한글 2칸 너비 처리, 키 이름, curses 화면
+    screens.py, screens2.py  18개 모듈 화면 정의 (웹과 같은 service 함수만 호출)
   core/                    ── Security / System Control 계층
     runner.py              허용 목록 명령만 실행 (shell=False, 인자 검증, LC_ALL=C, 타임아웃)
     privilege.py           root helper 호출(sudo -n), 상태 확인(10초 캐시), helper 응답 해석
     ops.py                 모든 변경 작업의 진입점: helper 실행 + 감사 로그 기록
-    auth.py                로그인, 세션, CSRF, 로그인 잠금
-    audit.py               감사 로그 (JSON Lines, 민감값 마스킹, 10MB 로테이션, 필터·요약·내보내기)
+    auth.py                로그인, 세션, CSRF
+    lockout.py             로그인 실패 잠금 (웹·TUI 공통, 파일 저장)
+    selfcheck.py           실시스템 읽기 전용 점검 (python3 -m lac.cli check)
+    audit.py               감사 로그 (JSON Lines, 민감값 마스킹, 10MB 로테이션, 필터·요약·내보내기, journald 사본)
     search.py              머리글 통합 검색 (GET /api/search)
-    jobs.py / units.py     백그라운드 작업 (LAC 계정 스레드 작업 / helper 의 systemd-run 작업 조회)
+    jobs.py / units.py     백그라운드 작업 (LAC 계정 스레드 작업, 이력은 웹·TUI 프로세스가 함께 씀 / helper 의 systemd-run 작업 조회)
     i18n.py                ko/en 번역, 언어 쿠키
-    config.py              데이터 디렉터리(~/.config/lac, 0700) 와 비밀키
+    config.py              데이터 디렉터리(LAC_HOME, 기본 ~/.config/lac, 운영 /var/lib/lac, 0700) 와 비밀키, VERSION
+    context.py             현재 작업 주체(관리자·interface·출발지·언어): 웹은 세션·요청, TUI 는 set_local()
   modules/
     registry.py            18개 모듈 정의 (이름, 아이콘 키, Phase, 상태)
     dashboard/ users/ groups/ permissions/ network/ processes/ services/ logs/
@@ -91,8 +226,12 @@ lac/
 helper/
   lac-helper               root helper (sudo 로 실행되는 유일한 프로그램, 독립 실행 Python)
   install.sh / uninstall.sh  helper 와 /etc/sudoers.d/lac 설치·제거 (sudo 로 실행)
-tests/                     test_collectors.py(7), test_app.py(32), test_dashboard.py(15), test_phase3.py(31)
-legacy/                    Phase 1 이전 단일 페이지 화면 (현재 사용 안 함, 참고용)
+deploy/
+  install-service.sh       운영 설치 (lac 계정·/opt/lac·/var/lib/lac·helper 재설치·systemd·lac-tui)
+  uninstall-service.sh     되돌리기 (--purge 로 데이터·계정까지)
+  lac-web.service          systemd 유닛 (User=lac, 127.0.0.1:5000)
+  lac-tui                  TUI 실행기 (sudo -u lac)
+tests/                     test_*.py (python3 -m unittest discover -s tests), tui_fake.py
 ```
 
 ### 새 모듈을 추가하는 방법
@@ -118,90 +257,35 @@ legacy/                    Phase 1 이전 단일 페이지 화면 (현재 사용
 - API는 `GET /api/dashboard/metrics`입니다(로그인 필요).
 - 자동 새로고침 주기는 상단 사용자 메뉴의 "설정"에서 5·10·30·60초 또는 끄기로 고릅니다. 탭이 보이지 않을 때는 갱신하지 않습니다.
 
-## 보안 설계
-
-- **실행 계정**: 웹서버와 CLI는 root로 실행하면 바로 종료됩니다.
-- **인증**: LAC 전용 관리자 계정을 씁니다. 비밀번호는 PBKDF2 해시로만 저장되고(`~/.config/lac/admins.json`, 0600), 계정은 **CLI로만** 만들 수 있습니다.
-- **세션**: HttpOnly, SameSite=Strict, 최대 8시간, 30분 동안 아무 작업이 없으면 만료됩니다.
-- **CSRF**: GET이 아닌 모든 요청에 토큰이 필요합니다.
-- **로그인 잠금**: 로그인에 5번 실패하면 해당 IP를 5분간 잠급니다.
-- **명령 실행**: 허용 목록에 있는 명령만 절대경로로 실행하고, Shell은 거치지 않습니다. 사용자 입력은 인자 검증을 통과한 것만 씁니다.
-- **root 권한 작업**: `sudoers`에서 helper **하나만** NOPASSWD로 허용합니다(`/usr/local/libexec/lac/lac-helper`). 자세한 내용은 아래 [root helper](#root-helper-설치-phase-3) 절을 보세요. 설치 전에는 변경 작업이 모두 `priv.unavailable` 오류로 거부되고 감사 로그에 `denied`로 남습니다.
-- **감사 로그**: `~/.config/lac/audit.jsonl`에 시각, 관리자, OS 계정, 인터페이스, 출발지 IP, 작업, 대상, 파라미터, 실행한 명령, 결과(success/failure/denied)를 기록합니다. 비밀번호와 토큰 값은 기록하지 않습니다(`***`). 모든 변경 작업은 성공·실패·거부와 관계없이 기록됩니다.
-- **위험 작업 확인**: 삭제와 IP·DNS 변경은 대상 이름을 직접 입력해야 진행됩니다. 중지·비활성화·종료 같은 작업도 확인 창을 거칩니다.
-- **브라우저 보안**: CSP는 `script-src 'self'`(인라인 스크립트 없음), X-Frame-Options DENY입니다. 모든 화면 값은 textContent로 넣습니다.
-
-
-## root helper 설치 (Phase 3, Phase 4·5 에서 갱신)
-
-변경 기능(사용자·그룹·권한·서비스·네트워크·다른 계정의 프로세스 종료)과 일부 조회(비밀번호 상태, 전체 소켓-프로세스 매핑)는
-root helper 가 있어야 동작합니다. **서버 터미널에서 직접** 실행하세요 (sudo 비밀번호가 필요합니다).
-
-```bash
-cd ~/linux-web-admin
-sudo sh helper/install.sh          # LAC 실행 계정 = sudo 를 실행한 계정(guru)
-sudo -n -l /usr/local/libexec/lac/lac-helper   # 확인: 비밀번호 없이 출력되면 성공
-# 제거: sudo sh helper/uninstall.sh
-```
-
-`install.sh`가 하는 일 (이것 말고는 시스템을 바꾸지 않습니다):
-
-| 대상 | 내용 |
-|---|---|
-| `/usr/local/libexec/lac/lac-helper` | `helper/lac-helper` 복사, root:root 0755 (상위 디렉터리도 root 소유) |
-| `/etc/sudoers.d/lac` | `guru ALL=(root) NOPASSWD: /usr/local/libexec/lac/lac-helper` (0440). `visudo -c` 검사를 통과하지 못하면 남기지 않음 |
-| `/etc/lac`, `/etc/lac/backup.d`, `/var/backups/lac` | Backup 모듈의 설정·백업 파일 디렉터리 (root, 0755/0700/0700). `uninstall.sh` 는 백업 예약(`/etc/cron.d/lac-backup`)만 지우고 이 디렉터리들은 남깁니다 |
-
-helper 를 수정했다면 `install.sh`를 다시 실행해야 설치본에 반영됩니다. 웹 화면은 10초 안에 설치 상태를 다시 확인하고,
-설치본이 저장소의 `helper/lac-helper` 와 다르면 재설치 안내를 표시합니다. **Phase 4 기능을 쓰려면 재설치가 필요합니다.**
-
-### helper 보안 설계
-
-- **단일 진입점**: `sudo -n /usr/local/libexec/lac/lac-helper <action>`. 파라미터는 stdin JSON (명령행·프로세스 목록에 노출되지 않음).
-- **격리 실행**: `#!/usr/bin/python3 -I` (환경변수·사용자 site-packages 무시), lac 패키지를 import 하지 않음, 고정 PATH·`LC_ALL=C`, `shell=False`, 절대경로.
-- **이중 검증**: 웹 계층 검증과 별개로 helper 가 모든 값을 다시 검사합니다. 검증 후 "실행 계획"을 만들고 그대로만 실행합니다.
-- **비밀번호**: `chpasswd`의 stdin 으로만 전달. 응답·감사 로그에는 `<이름:***>`로 남습니다. `/etc/shadow` 조회는 상태(설정/잠김/없음/빈 값)와 날짜만 돌려주고 해시는 내보내지 않습니다.
-- **웹서버 자기 확인**: helper 파일과 모든 상위 디렉터리가 root 소유이고 그룹·기타 쓰기 권한이 없을 때만 호출합니다.
-
-| 작업 | 보호 규칙 (helper 가 거부) |
-|---|---|
-| 사용자 | root·시스템 계정(UID_MIN~UID_MAX 밖) 변경 불가. LAC 실행 계정은 삭제·비활성화·로그인 불가 셸 지정·sudo/adm 그룹 제거 불가. 셸은 /etc/shells 또는 nologin 만 |
-| 그룹 | 시스템 그룹(GID_MIN 미만)은 삭제·이름 변경 불가(구성원 변경만 가능). 사용자의 기본 그룹은 삭제 불가 |
-| 권한 | 경로는 realpath 로 해석한 뒤 검사(심볼릭 링크 우회 차단). /proc /sys /dev /run /boot /usr /bin /sbin /lib* /snap, /etc/shadow·gshadow·passwd·group·sudoers(.d)·pam.d·security·ssh·systemd, /root/.ssh, helper 자신은 변경 불가. /, /etc, /home, /var 같은 최상위 디렉터리 자체도 불가. 재귀(-R)는 /home /srv /opt /var/www /tmp /mnt /media 아래만. setuid/setgid 비트 불가 |
-| 프로세스 | PID 1·2, 커널 스레드, helper 를 호출한 LAC 서버 프로세스 체인은 종료 불가. 신호는 TERM·KILL·HUP·INT·STOP·CONT 만 |
-| 서비스 | 유닛 이름 형식 검사, 존재(loaded)하는 유닛만. dbus·journald·logind·udevd·ssh·NetworkManager·networkd·resolved·polkit·lac 는 중지·비활성화 불가(재시작 가능). static·masked·템플릿 유닛 제어 불가 |
-| 방화벽 | sshd 실제 포트(`sshd -T`) 기준: SSH 포트를 막는 규칙 추가, 방화벽이 켜져 있을 때 마지막 SSH 허용 규칙 삭제, SSH 허용 규칙 없이 켜기는 거부. 삭제는 `ufw show added` 에 있는 규칙만(목록에 없으면 conflict). 추가는 들어오는(in) 규칙만 |
-| 패키지 | 이름 형식 검사, 실행 전 `apt-get -s` 모의 실행. Essential·required·important 패키지, 실행 중 커널, sudo·python3·openssh-server·ufw 등은 직접 또는 의존성으로 삭제되는 경우 모두 거부. 작업은 `systemd-run` 일시 유닛(`lac-pkg-<시각>`)으로 한 번에 하나만 (실행 중이면 busy). 웹 서버 쪽 `apt-get` 은 `-s`(모의 실행)만 허용 |
-| cron | root 와 일반 사용자(UID_MIN 이상)만 변경, 시스템 계정은 조회만. 줄 형식(주기 필드·키워드), 크기(64KB·1000줄) 검사. 읽은 시점의 sha256 과 다르면 저장 거부(다른 편집과 충돌 방지). root 는 매번 'root' 입력 확인 |
-| 무결성 (root 읽기) | 읽기 전용, 해시만 돌려줌(내용 없음). /proc·/sys·/dev·/run 불가, 디렉터리는 / 자체 불가, 50,000개·파일당 4 GiB 까지 |
-| LUKS | 조회는 luksDump(헤더 메타데이터, 키 없음)만. 열기: LUKS 장치만, 매핑 이름 형식 검사, 이미 열린 장치·있는 이름 거부, 암호는 stdin 으로만(`--tries 1`, 틀리면 `helper.bad_secret`). 닫기: dm-crypt 매핑만, 마운트·스왑·상위 장치가 쓰는 중이면 거부. luksFormat·reencrypt·키 추가/삭제 없음 |
-| 백업 | 설정은 /etc/lac/backup.d(root 0600), 예약은 /etc/cron.d/lac-backup 하나만 관리. 백업 경로: /, /proc, /sys, /dev, /run, /var/backups/lac 불가. 저장 위치: /var/backups/lac·/mnt·/media 아래만(심볼릭 링크 불가), 백업 파일 0600. 같은 설정 동시 실행 불가(잠금). 복구는 /var/backups/lac/restore·/srv·/mnt·/media·/home/<사용자>/ 아래의 새 디렉터리 또는 빈 디렉터리로만(0700), 원래 위치 덮어쓰기 없음. 백업 파일 이름은 `<설정>-YYYYmmdd-HHMMSS.tar.*` 형식만 다룸 |
-| 디스크 | 마운트 위치는 /mnt·/media 아래만(심볼릭 링크 불가, 빈 디렉터리 또는 새로 만듦), 허용 파일시스템만(ext2/3/4·xfs·btrfs·vfat·exfat·ntfs·iso9660·udf), 항상 nosuid,nodev. 이미 마운트된 장치 불가. 해제는 /mnt·/media 아래만 |
-| 네트워크 | lo 변경 불가, 기본 경로가 지나는 인터페이스는 down 불가. IP·DNS 변경은 NetworkManager 관리 인터페이스만, 인터페이스 이름 확인 입력 필수, 주소·게이트웨이(같은 서브넷)·DNS(최대 3개) 형식 검사 |
-
-## 실행
-
-```bash
-cd ~/linux-web-admin
-python3 -m lac.cli set-password admin   # 최초 1회: 관리자 계정 생성 (비밀번호 10자 이상)
-python3 app.py                          # http://127.0.0.1:5000 → 로그인
-```
-
-- 언어는 우측 상단 버튼으로 바꿉니다. 선택한 언어는 쿠키로 1년 동안 유지되고, 메뉴·버튼·안내·오류 메시지 전체에 적용됩니다.
-- 기타 CLI: `python3 -m lac.cli list-admins`, `python3 -m lac.cli audit -n 20`
-- **외부 공개 금지**: `LAC_HOST=0.0.0.0`은 HTTPS가 적용되지 않아 승인 없이 쓰면 안 됩니다. 원격에서 접속하려면 SSH 터널을 쓰세요.
-  `ssh -L 5000:127.0.0.1:5000 guru@192.168.111.100`
-
 ## 검증
 
+- 2026-12-09 (Phase 8, 운영 설치 전): 자동 테스트 223개 통과. 시험 데이터 사본으로 띄운 서버에서 헤드리스 Firefox 로 18개 화면 × ko/en 을 확인했습니다 (JS 오류·번역 키 노출·undefined 없음).
+  waitress 1.4.4 는 설치하지 않고 패키지 파일만 받아 실행해 보았습니다: 정상 응답, 보안 헤더 유지, Server 헤더 없음, `lac.cli check` 조회 API 31개 오류 없음.
+  확인하며 고친 것: 운영 설치에서 화면의 helper 재설치 안내가 `helper/install.sh`(sudoers 를 사람 계정으로 되돌림)를 가리키던 문제 → `deploy/install-service.sh` 안내, 점검의 조회 API 훑기가 끝난 패키지 작업 결과를 감사 로그에 남기던 문제, 파일 핸들 누수 4곳.
+- 2026-12-09 (Phase 8 운영 설치 후, 최소 실제 검증): `sudo sh deploy/install-service.sh` 실행 결과를 sudo 없이 대조했습니다.
+  `lac-web` enabled·active (lac 계정, waitress, 127.0.0.1:5000 만), 로그인 화면 200·Server 헤더 없음·비로그인 API 401, lac 계정(uid 999, nologin, systemd-journal),
+  `/var/lib/lac` lac 0700, `/opt/lac` 코드와 helper 설치본이 저장소와 같음, guru 는 더 이상 helper 를 비밀번호 없이 실행할 수 없음(sudoers 대상 = lac), `/etc/lac/protected-users` = guru.
+  tmux 안에서 `lac-tui` 실행(사용자가 sudo·관리자 비밀번호 입력) 후:
+
+  | 확인 | 결과 |
+  |---|---|
+  | 시험 사용자 lacsvc8 생성 (lac → sudo → helper) | 성공, `getent`·`id`·홈 디렉터리로 대조 |
+  | 관리자 guru 잠금 요청 | 실행 전 설치본 helper 의 실행 계획으로 거부를 먼저 확인 → 실제 요청도 `helper.protected` 로 거부, `passwd -S`·`chage` 로 guru 변화 없음 확인 |
+  | lacsvc8 홈 포함 삭제 | 성공, 사용자·그룹·홈 모두 없음 |
+  | journald 사본 (`journalctl -t lac-audit`) | 로그인·생성·잠금(denied)·삭제·로그아웃 5건, 모두 `os_user=lac`, `sudo_user=guru`, `interface=tui`, 비밀 값 없음 (기록 프로세스 UID 999) |
+
+  확인하지 않은 것: 웹 로그인, 서비스 중지·시작·재시작, 재부팅 후 자동 시작.
+
 ```bash
-# 1) 자동 테스트 148개
+# 1) 자동 테스트
 python3 -m unittest discover -s tests -v
 ```
 
 | 테스트 파일 | 내용 |
 |---|---|
 | test_collectors.py, test_app.py, test_dashboard.py | Phase 1·2 (getent/id·/proc·df·systemctl 대조, 인증, CSRF, 다국어, CSP, 명령 실행 계층) |
+| test_phase8.py | url_map 의 모든 경로 자동 열거: 로그인 필요·CSRF 필요·빈 입력에 500 없음·보안 헤더, 18개 화면 ko/en, 로그인 잠금 파일(재시작 후 유지·웹/TUI 분리·만료·깨진 파일), journald 사본(비밀 값 없음·끄기·실패 무시)·sudo_user, 작업 이력 프로세스 간 병합과 정리, 웹/TUI 가 같은 helper 요청을 만드는지(사용자 생성·방화벽 규칙·서비스 재시작), waitress 선택, 배포 스크립트 문법·필수 항목, 코드에 /home 경로 없음 |
+| test_phase7.py (+ tui_fake.py) | 가짜 터미널로 TUI 실행: 한글 너비·자르기·줄바꿈, 80×24 에 모든 목록 열이 들어가는지, 로그인 성공·실패·5회 잠금(파일 유지)·만료, 비밀번호 가림, 15분 무입력 잠금, root·비터미널 실행 거부, 18개 모듈·모든 보기 열기(조회), 필터·정렬·상세·도움말·언어 전환·통합 검색 링크, Network 에 변경 키 없음, TUI 가 subprocess·helper 를 직접 부르지 않음, 변경(가짜 helper): 사용자 추가 매개변수·감사 기록(interface=tui, 비밀번호 마스킹)·실행 명령 표시, 입력 오류·비밀번호 불일치·이름 확인 불일치 시 helper 미호출, root crontab 은 'root' 입력 필요, 실패·거부 표시와 감사, 감사 내보내기 파일 0600, context 리팩터(웹 요청 안에서는 기존과 같음), 로그 최근 N줄 수정 |
 | test_phase6.py | 명령어 사전 형식(중복·카테고리·ko/en·예제·모듈 링크)·위험 표시, 검색 순위(한국어·여러 단어·카테고리), man 이름·섹션 검증과 runner 환경 변수 제한, 감사 로그 로테이션(0600·순서·오래된 파일 버림)·깨진 줄 무시·필터·페이지·요약·날짜 검증, 내보내기(비밀 값 재마스킹·스프레드시트 수식 주입 방지·내보내기 기록), 기록 삭제·수정·명령 실행 API 없음(405), 작업 이력 통합·정리, 통합 검색 |
 | test_phase5.py | 해시·디렉터리 스캔(링크·읽기 실패), helper 읽기 경로 규칙, 기준선 변경 검사(내용·추가·삭제·권한), 5개 형식 압축·해제 왕복, 위험한 tar/zip(경로 탈출·외부 링크) 해제 거부, 공간 부족·덮어쓰기 거부, LUKS 헤더 해석·열기/닫기 계획(암호는 stdin 에만)·종료 코드 2 → bad_secret, GPG 암호화·틀린 암호·복호화(감사 로그에 암호 없음), 백업 설정 검증·cron 파일·실제 tar 백업(임시 경로)·보관 개수·내용·복구 계획 검증, 작업 동시 실행 제한, 웹 흐름 |
 | test_phase4.py | UFW 규칙 해석과 SSH 보호(추가·삭제·켜기), 패키지 이름·보호 패키지(의존성 삭제 포함)·작업 중복, cron 줄 검증·해시 충돌·다음 실행 시각(2월 29일, 일·요일 OR 규칙)·다른 줄 보존, 마운트 위치·파일시스템·시스템 마운트 해제 거부, 웹 변경 흐름(가짜 helper), 조회 API 를 dpkg-query 등과 대조 |
@@ -266,11 +350,10 @@ python3 -m unittest discover -s tests -v
 | 감사 로그 | 모든 작업이 실행 명령과 함께 기록되고 비밀번호는 남지 않음 |
 
 ```bash
-# 2) 실행 중인 서버 확인 (로그인 필요)
+# 2) 실시스템 읽기 전용 점검 (운영 설치 후)
+sudo -u lac env LAC_HOME=/var/lib/lac PYTHONPATH=/opt/lac python3 -m lac.cli check
 curl -s -w ' %{http_code}\n' 127.0.0.1:5000/api/users          # 401 (비로그인)
-ps -o user=,cmd= -C python3 | grep app.py                       # guru
 ss -ltn | grep 5000                                             # 127.0.0.1 만
-python3 -m lac.cli audit -n 5                                   # 로그인·변경 작업 기록 확인
 ```
 
 ## 미구현 기능 및 권한 제한
@@ -290,18 +373,37 @@ python3 -m lac.cli audit -n 5                                   # 로그인·변
 | 방화벽 나가는(out)·라우팅 규칙, 앱 프로필 규칙 추가, 기본 정책·로그 수준 변경 | **미제공** | 들어오는 규칙만 추가 가능 (기존 규칙은 조회·삭제 가능) |
 | dist-upgrade, 저장소·PPA 추가·편집 | **미제공** | 업그레이드는 apt-get upgrade (보류 패키지는 안내만) |
 | /etc/crontab·/etc/cron.d 편집, anacron·systemd timer | **미제공** | 조회만 |
-| 백업 설정 삭제 시 잠금 파일 정리 | **helper 재설치 필요** | 자동 테스트로만 확인 (실행 중이면 삭제 거부, 아니면 `.lock-<이름>` 함께 삭제) |
+| 백업 설정 삭제 시 잠금 파일 정리 | helper 재설치됨 (2026-12-09 확인), **실제 동작 미확인** | 자동 테스트로만 확인 (실행 중이면 삭제 거부, 아니면 `.lock-<이름>` 함께 삭제) |
 | LUKS 새로 만들기·암호화 전환·키 추가/삭제 | **미제공** | 데이터 손실·잠김 위험 |
 | 원래 위치 복구, 증분·원격·암호화 백업 | **미제공** | 복구는 별도 디렉터리로만 |
 | 무결성 정기 자동 검사 | **미제공** | 기준선은 LAC 데이터 디렉터리에 저장 - AIDE 같은 침입 탐지를 대신하지 않음 |
 | Compression 의 root 파일, 암호 zip, rar·7z | **미제공** | LAC 계정 권한으로만 동작 (root 파일은 Backup) |
 | Command Guide 명령 실행 | **미제공** | 예제 복사만. 웹 터미널이 되지 않도록 한 설계 (보안 요구사항 3·4) |
-| 감사 로그 위변조 방지 | **미제공** | 화면에서 지우거나 고칠 수 없지만, 파일은 LAC 실행 계정 소유라 그 계정 권한으로는 고칠 수 있음. journald 사본은 Phase 8 에서 다시 검토 |
+| 감사 로그 위변조 방지 | **부분** (Phase 8, journald 사본 실제 확인) | 파일은 LAC 실행 계정 소유라 그 계정으로 고칠 수 있음. 요약 사본을 journald(root 소유)에 남김 - 파라미터·명령은 파일에만 있음 |
 | 통합 검색의 파일 내용 검색 | **미제공** | 이름·설명만 검색. 백업 설정은 helper 가 있을 때만 |
 | 대시보드 지표 이력(그래프) | **미구현** | 현재 값만 표시. 이력 저장은 요청서 범위 밖 |
 | 화면 설정 | 브라우저에만 저장 | 자동 새로고침 주기는 localStorage 에 저장 |
-| TUI | **미구현** | Phase 7. 서비스 계층(`service.py`)을 공통으로 쓰도록 구조만 준비됨 |
-| HTTPS / 운영 서버 | **미구현** | Flask 개발 서버 사용 중. 그래서 127.0.0.1에만 바인딩 |
+| TUI Network 변경 | **미제공** | 조회만. SSH 연결이 끊길 위험 (웹에서도 IP·DNS 실제 실행은 미검증) |
+| 무결성 비교로 root 전용 디렉터리 안 파일 확인 | **제한** | LAC 계정이 들어갈 수 없는 디렉터리(예: /var/backups/lac, 0700) 안 파일은 경로 확인 단계에서 '경로 없음'. root 읽기는 파일 자체만 못 읽을 때 쓰임 (Phase 5 설계) |
+| TUI 백업 복구본 내용 대조 | sudo 로 확인 필요 | 복구 위치가 root 전용이라 LAC 계정으로는 열 수 없음 |
+| TUI 마우스 | **미지원** | 키보드만 |
+| HTTPS | **미적용** (결정) | 127.0.0.1 바인딩 + SSH 터널. 운영 서버는 waitress (Phase 8 설치됨) |
 | 관리자 계정 웹 관리 | **미구현** | 보안상 CLI 전용 |
-| 로그인 잠금 정보 | 메모리에만 저장 | 서버를 재시작하면 초기화됨 |
+| 로그인 잠금 정보 | 파일 저장 (Phase 8) | 웹·TUI 같은 파일, 출발지 키는 따로 (web:IP / tui:IP) |
 | 다중 관리자 권한 등급 | **미구현** | 모든 관리자가 같은 권한을 가짐 |
+| 서비스 유닛 샌드박스(NoNewPrivileges·ProtectSystem 등) | **미적용** | helper 를 sudo 로 실행해야 하고, 자식 helper 도 같은 제한을 받아 /etc 변경 등이 막힘 |
+| 웹 서버 여러 프로세스 | **미지원** | 백그라운드 작업이 프로세스 안 스레드라 waitress 한 프로세스(스레드 8개)로 실행 |
+
+## 확인된 개발 환경 (2026-12-07)
+
+| 항목 | 값 |
+|---|---|
+| OS / 커널 | Ubuntu 22.04.5 LTS / 6.8.0-149-generic |
+| Python | 3.10.12 |
+| IP | lo 127.0.0.1, ens33 192.168.111.100/24 |
+| 실행 계정 | guru (uid=1000, 일반 사용자) |
+| 라이브러리 | Flask 2.0.1, Jinja2 3.0.3, Werkzeug 2.0.2 (모두 apt). Phase 1~3 에서 추가 설치 없음 |
+| 네트워크 관리 | NetworkManager (netplan → NM), 연결 "유선 연결 1" (ens33, 고정 IP) |
+| systemd / iproute2 | 249 / 5.15 (`ip -j` JSON 출력 사용) |
+| 로그 접근 | guru 가 adm 그룹 → journal 전체 읽기 가능 |
+| 미설치 도구 | cryptsetup (Encryption 모듈에 필요, 설치 시 승인 필요) |

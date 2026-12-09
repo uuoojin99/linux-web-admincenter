@@ -183,6 +183,29 @@ def _invoker() -> str | None:
     return os.environ.get("SUDO_USER") or None
 
 
+PROTECTED_USERS_FILE = "/etc/lac/protected-users"
+
+
+def _read_protected(path: str) -> set:
+    """보호할 관리자 계정 목록 (한 줄에 하나, # 주석). root 소유이고 다른 사람이 쓸 수 없을 때만 믿는다."""
+    try:
+        st = os.stat(path)
+        if st.st_uid != 0 or st.st_mode & 0o022:
+            return set()
+        with open(path, encoding="utf-8") as f:
+            return {l.strip() for l in f if l.strip() and not l.lstrip().startswith("#") and NAME_RE.match(l.strip())}
+    except OSError:
+        return set()
+
+
+def _protected_people() -> set:
+    """LAC 를 실행하는 계정(sudo 호출자) + 설치 때 등록한 관리자 계정 (Phase 8: 서비스 계정 lac 으로 바뀌어도 사람 관리자 보호)."""
+    names = _read_protected(PROTECTED_USERS_FILE)
+    if _invoker():
+        names.add(_invoker())
+    return names
+
+
 def _shells() -> set[str]:
     shells = set(NOLOGIN)
     try:
@@ -202,8 +225,8 @@ def _regular_user(name: str, *, allow_invoker=True) -> dict:
     u = users[name]
     if not (d["UID_MIN"] <= u["uid"] <= d["UID_MAX"]):
         raise HelperError("helper.protected", f"system account {name} (uid {u['uid']})")
-    if not allow_invoker and name == _invoker():
-        raise HelperError("helper.protected", f"{name} runs LAC")
+    if not allow_invoker and name in _protected_people():
+        raise HelperError("helper.protected", f"{name} runs or administers LAC")
     return u
 
 
@@ -289,8 +312,8 @@ def plan_user_modify(p: dict) -> list[Step]:
             argv += ["-c", _gecos(p)]
     shell = _shell(p)
     if shell:
-        if name == _invoker() and shell in NOLOGIN:
-            raise HelperError("helper.protected", f"{name} runs LAC")
+        if name in _protected_people() and shell in NOLOGIN:
+            raise HelperError("helper.protected", f"{name} runs or administers LAC")
         argv += ["-s", shell]
     group = _name(p, "group", required=False)
     if group:
@@ -299,7 +322,7 @@ def plan_user_modify(p: dict) -> list[Step]:
     groups = _name_list(p, "groups")
     if groups is not None:
         _existing_groups(groups)
-        if name == _invoker():  # LAC 실행 계정의 sudo 권한은 빼지 않는다
+        if name in _protected_people():  # LAC 실행·관리 계정의 sudo 권한은 빼지 않는다
             cur = [g for g, info in _groups().items() if name in info["members"]]
             for keep in ("sudo", "wheel", "adm"):
                 if keep in cur and keep not in groups:
@@ -437,7 +460,7 @@ def plan_group_remove_member(p: dict) -> list[Step]:
     group, user = _member_args(p)
     if user not in _groups()[group]["members"]:
         raise HelperError("helper.not_found", f"{user} not in {group}")
-    if user == _invoker() and group in ("sudo", "wheel", "adm"):
+    if user in _protected_people() and group in ("sudo", "wheel", "adm"):
         raise HelperError("helper.protected", f"{user} must stay in {group}")
     return [Step([BIN["gpasswd"], "-d", user, group])]
 

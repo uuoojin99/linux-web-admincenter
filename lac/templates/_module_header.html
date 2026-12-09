@@ -11,7 +11,7 @@
 <section class="card priv-banner" role="note">
   <h2>{{ t('privbanner.title') }}</h2>
   <p>{{ t('privbanner.body') }}</p>
-  <pre>cd {{ project_dir }} && sudo sh helper/install.sh</pre>
+  <pre>{{ install_cmd }}</pre>
   <p class="muted small">{{ t('privbanner.after') }}</p>
 </section>
 {% endif %}
@@ -19,7 +19,7 @@
 <section class="card priv-banner" role="note">
   <h2>{{ t('privbanner.outdated_title') }}</h2>
   <p>{{ t('privbanner.outdated_body') }}</p>
-  <pre>cd {{ project_dir }} && sudo sh helper/install.sh</pre>
+  <pre>{{ install_cmd }}</pre>
 </section>
 {% endif %}
 {% if ('module.' ~ m.id ~ '.implemented') in catalog %}

@@ -185,7 +185,8 @@ def overview() -> dict:
         users, available = {}, False
         for path in ["/etc/crontab"] + sorted(f"/etc/cron.d/{n}" for n in os.listdir("/etc/cron.d") if not n.startswith(".")):
             try:
-                system[path] = open(path, encoding="utf-8", errors="replace").read()
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    system[path] = f.read()
             except OSError:
                 pass
     tabs = {}
@@ -235,7 +236,7 @@ def _save(user: str, lines: list[str], expected: str | None, action: str, detail
     content = "\n".join(lines).rstrip("\n")
     content = content + "\n" if content else ""
     return ops.perform("cron.save", {"user": user, "content": content, "expected_hash": expected},
-                       target=user, interface="web") | {"detail": detail}
+                       target=user) | {"detail": detail}
 
 
 def _current(user: str) -> tuple[list[str], str | None]:

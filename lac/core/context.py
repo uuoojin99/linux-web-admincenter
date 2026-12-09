@@ -1,0 +1,72 @@
+"""현재 작업 주체 (관리자·인터페이스·출발지·언어).
+
+웹 요청 안에서는 Flask 세션·요청에서 읽고, 요청 밖(TUI·CLI·작업 스레드)에서는
+set_local() 로 정한 값을 쓴다. 감사 기록·작업·언어 선택이 모두 이곳을 거친다.
+
+  웹  : user=세션 관리자, interface="web", source=요청 IP, lang=쿠키
+  TUI : set_local(user=..., interface="tui", source=SSH IP 또는 "local", lang=...)
+  그 밖(테스트 등 요청 밖, set_local 없음): user=None, interface="web", source=None (기존 동작 유지)
+"""
+from __future__ import annotations
+
+import threading
+
+DEFAULT_INTERFACE = "web"
+
+_lock = threading.Lock()
+_local: dict = {"user": None, "interface": None, "source": None, "lang": None}
+
+
+def _in_request() -> bool:
+    try:
+        from flask import has_request_context
+    except ImportError:  # pragma: no cover
+        return False
+    return has_request_context()
+
+
+def set_local(**kw) -> None:
+    """요청 밖에서 쓸 값을 정한다. 알 수 없는 키는 거부."""
+    with _lock:
+        for k, v in kw.items():
+            if k not in _local:
+                raise KeyError(k)
+            _local[k] = v
+
+
+def clear_local() -> None:
+    with _lock:
+        for k in _local:
+            _local[k] = None
+
+
+def user() -> str | None:
+    if _in_request():
+        from .auth import current_user
+        return current_user()
+    return _local["user"]
+
+
+def source() -> str | None:
+    if _in_request():
+        from flask import request
+        return request.remote_addr
+    return _local["source"]
+
+
+def interface() -> str:
+    if _in_request():
+        return "web"
+    return _local["interface"] or DEFAULT_INTERFACE
+
+
+def lang() -> str | None:
+    """요청 밖에서 정한 언어 (없으면 None → i18n 기본값)."""
+    if _in_request():
+        return None
+    return _local["lang"]
+
+
+def who() -> dict:
+    """audit.record 에 그대로 넘길 user/interface/source."""
+    return {"user": user(), "interface": interface(), "source": source()}

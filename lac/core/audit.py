@@ -5,7 +5,8 @@ LAC_HOME/audit.jsonl 에 한 줄에 하나의 JSON 으로 추가 기록한다(06
 
 - 파일이 MAX_BYTES 를 넘으면 audit.jsonl.1 ~ .{ROTATE_KEEP} 로 넘긴다(가장 오래된 것은 버림).
   조회는 넘긴 파일까지 이어서 읽는다.
-- 기록을 지우거나 고치는 API 는 없다. 단, 파일은 LAC 실행 계정 소유이므로 위변조 방지 장치는 아니다.
+- 기록을 지우거나 고치는 API 는 없다. 단, 파일은 LAC 실행 계정 소유이므로 그 자체로는 위변조 방지 장치가 아니다.
+  그래서 요약 사본을 syslog(journald, root 소유)에도 남긴다 (Phase 8, _to_journal).
 """
 from __future__ import annotations
 
@@ -51,15 +52,19 @@ def module_of(action: str) -> str:
     return MODULE_OF.get(str(action).split(".")[0], "other")
 
 
-def record(action: str, result: str, *, user: str | None = None, interface: str = "web",
+def record(action: str, result: str, *, user: str | None = None, interface: str | None = None,
            source: str | None = None, target: str | None = None,
            params: dict | None = None, command: list[str] | None = None,
            message: str | None = None) -> dict:
-    """result: 'success' | 'failure' | 'denied'"""
+    """result: 'success' | 'failure' | 'denied'. interface 를 생략하면 lac.core.context 의 값."""
+    if interface is None:
+        from .context import interface as _iface
+        interface = _iface()
     entry = {
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
         "user": user,
         "os_user": _os_user(),
+        "sudo_user": os.environ.get("SUDO_USER") or None,  # lac-tui 래퍼: sudo -u lac 를 실행한 실제 사람
         "interface": interface,
         "source": source,
         "action": action,
@@ -75,7 +80,30 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
         fd = os.open(_path(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(line)
+    _to_journal(entry)
     return entry
+
+
+JOURNAL_FIELDS = ("user", "os_user", "sudo_user", "interface", "source", "action", "target", "result")
+
+
+def _to_journal(entry: dict) -> None:
+    """요약 사본을 syslog(→ journald, root 소유)로 보낸다. LAC 계정은 저널을 고칠 수 없다.
+
+    파라미터·실행 명령·메시지는 보내지 않는다(비밀 값·긴 내용). 환경변수 LAC_AUDIT_SYSLOG=0 이면 끈다(테스트).
+    보내기 실패는 무시한다 - 파일 기록이 원본이다.
+    """
+    if os.environ.get("LAC_AUDIT_SYSLOG", "1") == "0":
+        return
+    try:
+        import syslog
+        prio = {"success": syslog.LOG_INFO, "failure": syslog.LOG_WARNING, "denied": syslog.LOG_WARNING}
+        syslog.openlog("lac-audit", 0, syslog.LOG_AUTHPRIV)
+        summary = {k: entry.get(k) for k in JOURNAL_FIELDS if entry.get(k) is not None}
+        syslog.syslog(prio.get(entry.get("result"), syslog.LOG_NOTICE),
+                      json.dumps(summary, ensure_ascii=False)[:1500])
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class _locked:
@@ -208,7 +236,7 @@ def facets() -> dict:
             "max_bytes": MAX_BYTES, "rotate_keep": ROTATE_KEEP}
 
 
-EXPORT_FIELDS = ("ts", "user", "os_user", "interface", "source", "action", "target", "result", "message", "command", "params")
+EXPORT_FIELDS = ("ts", "user", "os_user", "sudo_user", "interface", "source", "action", "target", "result", "message", "command", "params")
 
 
 def export_csv(rows: list[dict]) -> str:

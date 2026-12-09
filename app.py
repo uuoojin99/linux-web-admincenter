@@ -4,6 +4,9 @@
 환경변수 LAC_HOST / LAC_PORT 로 바인딩 주소를 바꿀 수 있으나,
 0.0.0.0 등 외부 인터페이스 공개는 운영자 승인 후에만 사용한다(HTTPS 미적용).
 
+웹 서버 (Phase 8): waitress 가 설치되어 있으면 waitress(운영용), 없으면 Flask 개발 서버.
+LAC_SERVER=dev 로 개발 서버를 강제할 수 있다. 운영은 systemd lac-web.service (deploy/).
+
 애플리케이션 본체는 lac/ 패키지(create_app)에 있다.
 """
 from __future__ import annotations
@@ -29,7 +32,25 @@ def main() -> None:
     if not auth.has_admin():
         print("[안내] 관리자 계정이 없습니다. 먼저 실행하세요: python3 -m lac.cli set-password admin",
               file=sys.stderr)
-    app.run(host=host, port=port, debug=False)
+    server = choose_server()
+    if server == "waitress":
+        import waitress
+        print(f"[LAC] waitress {host}:{port}", file=sys.stderr, flush=True)
+        # ident=None: Server 헤더에 버전을 드러내지 않음. 백그라운드 작업 스레드가 있으므로 한 프로세스로 실행.
+        waitress.serve(app, host=host, port=port, threads=8, ident=None)
+    else:
+        print("[LAC] Flask 개발 서버 (waitress 미설치 또는 LAC_SERVER=dev)", file=sys.stderr, flush=True)
+        app.run(host=host, port=port, debug=False)
+
+
+def choose_server() -> str:
+    if os.environ.get("LAC_SERVER") == "dev":
+        return "dev"
+    try:
+        import waitress  # noqa: F401
+    except ImportError:
+        return "dev"
+    return "waitress"
 
 
 if __name__ == "__main__":

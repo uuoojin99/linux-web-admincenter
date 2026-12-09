@@ -1,0 +1,26 @@
+# LAC (Linux Administration Center) 웹 서비스 - deploy/install-service.sh 가 설치한다.
+# 전용 계정 lac 으로 실행하고, root 작업은 sudoers 로 허용된 helper 하나만 쓴다.
+[Unit]
+Description=Linux Administration Center (web, 127.0.0.1:5000)
+After=network.target
+
+[Service]
+Type=simple
+User=lac
+Group=lac
+WorkingDirectory=/opt/lac
+Environment=LAC_HOME=/var/lib/lac
+Environment=LAC_HOST=127.0.0.1
+Environment=LAC_PORT=5000
+Environment=LANG=C.UTF-8
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 /opt/lac/app.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+# NoNewPrivileges·ProtectSystem·PrivateTmp 등은 쓰지 않는다:
+#  - helper 를 sudo(setuid)로 실행해야 하고, 자식인 helper 도 같은 제한을 물려받아
+#    /etc 변경(사용자·cron·방화벽 등)이 막히거나 /tmp 가 다른 곳으로 보이게 된다.
+
+[Install]
+WantedBy=multi-user.target

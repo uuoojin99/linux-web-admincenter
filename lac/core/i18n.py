@@ -28,8 +28,9 @@ bp = Blueprint("i18n", __name__)
 def get_lang() -> str:
     try:
         lang = request.cookies.get(COOKIE, DEFAULT_LANG)
-    except RuntimeError:  # 요청 컨텍스트 밖 (CLI/TUI)
-        return DEFAULT_LANG
+    except RuntimeError:  # 요청 컨텍스트 밖 (CLI/TUI): context.set_local(lang=...) 값
+        from .context import lang as local_lang
+        lang = local_lang() or DEFAULT_LANG
     return lang if lang in LANGS else DEFAULT_LANG
 
 

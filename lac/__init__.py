@@ -22,6 +22,20 @@ from lac.modules.registry import BY_ID, MODULES
 PROJECT_DIR = str(__import__("pathlib").Path(__file__).resolve().parent.parent)
 
 
+def install_command() -> str:
+    """helper (재)설치 안내 명령. 운영 설치(/opt/lac)는 install-service.sh 가 남긴 .source(저장소 위치)를 쓴다.
+
+    운영 설치에서 helper/install.sh 를 그냥 실행하면 sudoers 대상이 사람 계정으로 돌아가므로 install-service.sh 를 안내한다.
+    """
+    from pathlib import Path
+    marker = Path(PROJECT_DIR) / ".source"
+    try:
+        src = marker.read_text(encoding="utf-8").strip()
+    except OSError:
+        return f"cd {PROJECT_DIR} && sudo sh helper/install.sh"
+    return f"cd {src or '<저장소>'} && sudo sh deploy/install-service.sh"
+
+
 def create_app(config: dict | None = None) -> Flask:
     app = Flask(__name__)
     app.config.update(
@@ -94,6 +108,7 @@ def _register_template_context(app: Flask) -> None:
             "module_by_id": BY_ID,
             "version": VERSION,
             "project_dir": PROJECT_DIR,
+            "install_cmd": install_command(),
             "priv_available": bool(auth.current_user()) and privilege.status()["available"],
             "priv_outdated": bool(auth.current_user()) and privilege.status().get("outdated", False),
         }

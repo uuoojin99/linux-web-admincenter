@@ -4,29 +4,20 @@
   1) helper 실행 (privilege.run_privileged)
   2) 결과와 관계없이 감사 로그 기록 - 관리자, OS 계정, 인터페이스, 출발지, 작업, 대상,
      파라미터(민감 값 마스킹), 실행 명령, 결과
-웹 요청 컨텍스트 밖(TUI/CLI)에서는 user/interface/source 를 직접 넘긴다.
+주체(user/interface/source)는 lac.core.context 에서 읽는다(웹: 세션·요청, TUI: set_local). 직접 넘길 수도 있다.
 """
 from __future__ import annotations
 
 from flask import abort, jsonify
 
-from . import audit, privilege
+from . import audit, context, privilege
 from .i18n import t
 
 
-def _context() -> tuple[str | None, str | None]:
-    try:
-        from flask import request
-        from .auth import current_user
-        return current_user(), request.remote_addr
-    except RuntimeError:
-        return None, None
-
-
-def perform(action: str, params: dict, *, target: str | None = None, interface: str = "web",
+def perform(action: str, params: dict, *, target: str | None = None, interface: str | None = None,
             user: str | None = None, source: str | None = None, timeout: int = 90) -> dict:
-    ctx_user, ctx_source = _context()
-    user, source = user or ctx_user, source or ctx_source
+    user, source = user or context.user(), source or context.source()
+    interface = interface or context.interface()
     try:
         res = privilege.run_privileged(action, params, timeout=timeout)
     except privilege.PrivilegeError as exc:
