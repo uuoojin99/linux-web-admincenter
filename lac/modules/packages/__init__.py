@@ -1,6 +1,7 @@
 """Packages 모듈 - 설치 목록·검색·버전·저장소 조회, 설치·삭제·업데이트(모의 실행 확인 후 백그라운드 작업)."""
 from flask import Blueprint, jsonify, render_template, request
 
+from lac.core.collect import collect
 from lac.core import ops
 from lac.core.i18n import t
 
@@ -16,30 +17,30 @@ def page():
 
 @bp.get("/api/packages")
 def api_installed():
-    return jsonify(packages=service.installed())
+    return jsonify(packages=collect("packages.installed"))
 
 
 @bp.get("/api/packages/search")
 def api_search():
     try:
-        return jsonify(results=service.search(request.args.get("q", "")))
+        return jsonify(results=collect("packages.search", q=request.args.get("q", "")))
     except ValueError as exc:
         return ops.bad(str(exc))
 
 
 @bp.get("/api/packages/upgradable")
 def api_upgradable():
-    return jsonify(service.upgradable())
+    return jsonify(collect("packages.upgradable"))
 
 
 @bp.get("/api/packages/repos")
 def api_repos():
-    return jsonify(repos=service.repos())
+    return jsonify(repos=collect("packages.repos"))
 
 
 @bp.get("/api/packages/info/<name>")
 def api_detail(name: str):
-    d = service.detail(name)
+    d = collect("packages.detail", name=name)
     if d is None:
         return jsonify(error=t("packages.not_found"), code="packages.not_found"), 404
     return jsonify(d)
@@ -78,12 +79,12 @@ def api_start():
 
 @bp.get("/api/packages/jobs")
 def api_jobs():
-    return jsonify(jobs=service.jobs())
+    return jsonify(jobs=collect("packages.jobs"))
 
 
 @bp.get("/api/packages/jobs/<unit>")
 def api_job(unit: str):
-    j = service.job_detail(unit)
+    j = collect("packages.job_detail", unit=unit)
     if j is None:
         return jsonify(error=t("error.404"), code="error.404"), 404
     return jsonify(j)

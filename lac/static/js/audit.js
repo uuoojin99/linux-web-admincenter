@@ -27,7 +27,7 @@
       if (F.since.value) p.set("since", F.since.value);
       if (F.until.value) p.set("until", F.until.value);
     } else if (days) p.set("days", days);
-    for (const k of ["user", "module", "action", "result", "interface", "q"]) {
+    for (const k of ["user", "module", "action", "result", "interface", "host", "q"]) {
       const v = F[k].value.trim();
       if (v) p.set(k, v);
     }
@@ -35,7 +35,7 @@
   }
   F.days.addEventListener("change", () => document.querySelectorAll(".custom-date").forEach((x) => x.classList.toggle("hidden", F.days.value !== "custom")));
   F.addEventListener("submit", (e) => { e.preventDefault(); page = 1; load().catch(showError); });
-  ["user", "module", "action", "result", "interface"].forEach((k) => F[k].addEventListener("change", () => { page = 1; load().catch(showError); }));
+  ["user", "module", "action", "result", "interface", "host"].forEach((k) => F[k].addEventListener("change", () => { page = 1; load().catch(showError); }));
   $("#audit-reset").addEventListener("click", () => {
     F.reset(); F.days.value = "7";
     document.querySelectorAll(".custom-date").forEach((x) => x.classList.add("hidden"));
@@ -53,6 +53,7 @@
     const f = await getJSON("/api/audit/facets");
     fill(F.user, f.users); fill(F.module, f.modules, modName); fill(F.action, f.actions);
     fill(F.interface, f.interfaces, (v) => t(`audit.iface.${v}`));
+    fill(F.host, f.hosts || []);
     const size = f.files.reduce((a, x) => a + x.size, 0);
     $("#audit-files").textContent = t("audit.files_note", { files: f.files.map((x) => x.name).join(", ") || "-",
       size: window.LAC.fmt.bytes(size), max: window.LAC.fmt.bytes(f.max_bytes), keep: f.rotate_keep });
@@ -74,7 +75,8 @@
         el("td", { class: "small" }, t(`audit.iface.${e.interface || "web"}`), e.source ? el("div", { class: "muted mono" }, e.source) : null),
         el("td", { class: "small" }, modName(e.module)),
         el("td", { class: "mono small" }, e.action),
-        el("td", { class: "mono small" }, e.target || ""),
+        el("td", { class: "mono small" }, e.target || "",
+          e.host && e.host !== "local" ? el("div", {}, chip(e.host, "supp")) : null),   // 노드 대상 작업 (Phase 9~)
         el("td", {}, resultChip(e.result)));
       tr.addEventListener("click", () => detail(e));
       tr.addEventListener("keydown", (ev) => { if (ev.key === "Enter") detail(e); });
@@ -108,7 +110,9 @@
       ["audit.col.time", e.ts], ["audit.col.user", e.user || "-"], ["audit.d.os_user", e.os_user],
       ["audit.col.source", `${t(`audit.iface.${e.interface || "web"}`)}${e.source ? ` · ${e.source}` : ""}`],
       ["audit.col.module", modName(e.module)], ["audit.col.action", e.action], ["audit.col.target", e.target || "-"],
+      ["audit.d.host", e.host || "local"],
     ];
+    if (e.rid) kv.push(["audit.d.rid", e.rid]);   // 노드 저널: journalctl -t lac-gateway | grep rid=<값>
     const dl = $("#entry-kv");
     dl.replaceChildren();
     for (const [k, v] of kv) dl.append(el("dt", {}, t(k)), el("dd", { class: k === "audit.col.action" ? "mono" : "" }, v ?? "-"));

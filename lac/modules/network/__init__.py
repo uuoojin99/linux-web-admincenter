@@ -1,6 +1,7 @@
 """Network 모듈 - 인터페이스·주소·게이트웨이·DNS·라우팅 조회, 인터페이스 up/down, IP·DNS 변경."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 
 from . import service
@@ -15,7 +16,7 @@ def page():
 
 @bp.get("/api/network")
 def api_overview():
-    return jsonify(service.overview())
+    return jsonify(collect("network.overview"))
 
 
 @bp.post("/api/network/<ifname>/<state>")

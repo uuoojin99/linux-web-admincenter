@@ -257,14 +257,15 @@ class UiPrefsTest(Base):
         self.login()
         self.c.get("/lang/ko")
         ko = self.nav(self.c.get("/users").get_data(as_text=True))
-        self.assertEqual(len(ko), 18)
+        self.assertEqual(len(ko), 19)   # 서버 목록(메인) + 18개 모듈
+        self.assertEqual(ko[0], "서버 목록")
         self.assertIn("사용자", ko)
         self.assertIn("감사 로그", ko)
         self.assertNotIn("Users", ko)
         self.c.get("/lang/en")
         en = self.nav(self.c.get("/users").get_data(as_text=True))
         from lac.modules.registry import MODULES
-        self.assertEqual(en, [m.name for m in MODULES])
+        self.assertEqual(en, ["Servers"] + [m.name for m in MODULES])
 
     def test_theme_and_nav_cookies_rendered_on_server(self):
         self.login()

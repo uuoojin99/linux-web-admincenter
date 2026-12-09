@@ -1,6 +1,7 @@
 """Storage 모듈 - 디스크·파티션·파일시스템·UUID·마운트·사용량 조회, 마운트 및 해제."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 
 from . import service
@@ -15,7 +16,7 @@ def page():
 
 @bp.get("/api/storage")
 def api_overview():
-    return jsonify(service.overview())
+    return jsonify(collect("storage.overview"))
 
 
 @bp.post("/api/storage/mount")

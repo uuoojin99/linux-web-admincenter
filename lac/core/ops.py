@@ -1,7 +1,7 @@
 """변경 작업 공통 진입점 (Security Layer).
 
 모든 시스템 변경은 perform() 을 거친다.
-  1) helper 실행 (privilege.run_privileged)
+  1) 현재 대상 서버의 helper 실행 (지금 서버: privilege.run_privileged, 노드: SSH → 노드의 helper)
   2) 결과와 관계없이 감사 로그 기록 - 관리자, OS 계정, 인터페이스, 출발지, 작업, 대상,
      파라미터(민감 값 마스킹), 실행 명령, 결과
 주체(user/interface/source)는 lac.core.context 에서 읽는다(웹: 세션·요청, TUI: set_local). 직접 넘길 수도 있다.
@@ -11,6 +11,7 @@ from __future__ import annotations
 from flask import abort, jsonify
 
 from . import audit, context, privilege
+from .target import TargetError
 from .i18n import t
 
 
@@ -18,28 +19,38 @@ def perform(action: str, params: dict, *, target: str | None = None, interface: 
             user: str | None = None, source: str | None = None, timeout: int = 90) -> dict:
     user, source = user or context.user(), source or context.source()
     interface = interface or context.interface()
+    tgt = context.target()
+    rid = lambda: getattr(tgt, "last_rid", None)   # noqa: E731 - 노드 호출의 요청 ID (노드 저널 lac-gateway 와 짝)
     try:
-        res = privilege.run_privileged(action, params, timeout=timeout)
+        res = tgt.helper(action, params, timeout=timeout)
+    except TargetError as exc:
+        audit.record(action, "failure", user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
+                     target=target, params=params, message=f"{exc.code}: {exc.detail}"[:500])
+        raise
     except privilege.PrivilegeError as exc:
         result = "denied" if exc.code in ("priv.unavailable", "priv.unknown_action", "helper.bad_secret",
                                           "helper.protected", "helper.path_denied",
                                           "helper.recursive_denied", "helper.mode_denied") else "failure"
-        audit.record(action, result, user=user, interface=interface, source=source,
+        audit.record(action, result, user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
                      target=target, params=params, message=f"{exc.code}: {exc.detail}"[:500])
         raise
-    audit.record(action, "success", user=user, interface=interface, source=source,
+    audit.record(action, "success", user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
                  target=target, params=params,
                  command=[" ".join(c) for c in res.get("commands", [])])
     return res
 
 
 def query(action: str, params: dict | None = None) -> dict | None:
-    """root 권한이 필요한 조회 (감사 기록 없음). helper 가 없으면 None."""
-    if not privilege.status()["available"]:
+    """root 권한이 필요한 조회 (감사 기록 없음). helper 가 없으면 None.
+
+    현재 대상 서버의 helper 를 부른다. 노드에서 조회 함수가 실행될 때(lac.node)는 그 노드가 '지금 서버'다.
+    """
+    tgt = context.target()
+    if not tgt.remote and not privilege.status()["available"]:
         return None
     try:
-        return privilege.run_privileged(action, params or {})
-    except privilege.PrivilegeError:
+        return tgt.helper(action, params or {})
+    except (privilege.PrivilegeError, TargetError):
         return None
 
 

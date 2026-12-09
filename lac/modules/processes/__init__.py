@@ -1,6 +1,7 @@
 """Processes 모듈 - 프로세스 목록·상세, LISTEN 포트, 연결, 신호 전송(종료)."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 from lac.core.i18n import t
 
@@ -16,12 +17,12 @@ def page():
 
 @bp.get("/api/processes")
 def api_list():
-    return jsonify(service.list_processes())
+    return jsonify(collect("processes.list"))
 
 
 @bp.get("/api/processes/<int:pid>")
 def api_detail(pid: int):
-    d = service.process_detail(pid)
+    d = collect("processes.detail", pid=pid)
     if d is None:
         return jsonify(error=t("processes.not_found"), code="processes.not_found"), 404
     return jsonify(d)
@@ -29,7 +30,7 @@ def api_detail(pid: int):
 
 @bp.get("/api/processes/sockets")
 def api_sockets():
-    return jsonify(service.sockets())
+    return jsonify(collect("processes.sockets"))
 
 
 @bp.post("/api/processes/<int:pid>/signal")

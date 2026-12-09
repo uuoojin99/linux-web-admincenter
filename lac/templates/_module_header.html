@@ -4,10 +4,10 @@
   <h1>{{ m.name }}</h1>
   <span class="badge {{ m.status }}">{{ t('status.' ~ m.status) }}</span>
   {% if m.readonly %}<span class="badge readonly">{{ t('status.readonly') }}</span>{% endif %}
-  {% if m.needs_helper and not priv_available %}<span class="badge warn">{{ t('status.changes_disabled') }}</span>{% endif %}
+  {% if m.needs_helper and not priv_available and lac_host == 'local' %}<span class="badge warn">{{ t('status.changes_disabled') }}</span>{% endif %}
 </div>
 <p class="lead">{{ t('module.' ~ m.id ~ '.desc') }}</p>
-{% if m.needs_helper and not priv_available %}
+{% if m.needs_helper and not priv_available and lac_host == 'local' %}
 <section class="card priv-banner" role="note">
   <h2>{{ t('privbanner.title') }}</h2>
   <p>{{ t('privbanner.body') }}</p>
@@ -15,7 +15,7 @@
   <p class="muted small">{{ t('privbanner.after') }}</p>
 </section>
 {% endif %}
-{% if m.needs_helper and priv_available and priv_outdated %}
+{% if m.needs_helper and priv_available and priv_outdated and lac_host == 'local' %}
 <section class="card priv-banner" role="note">
   <h2>{{ t('privbanner.outdated_title') }}</h2>
   <p>{{ t('privbanner.outdated_body') }}</p>

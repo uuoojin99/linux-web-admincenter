@@ -8,6 +8,12 @@
 #  5) helper 재설치: sudoers 허용 대상을 lac 으로 (helper/install.sh lac),
 #     실행한 관리자를 /etc/lac/protected-users 에 등록 (helper 가 그 계정을 잠금·삭제·sudo 제외하지 않음)
 #  6) systemd lac-web.service 설치·시작 (127.0.0.1:5000), TUI 실행기 /usr/local/bin/lac-tui
+#  5-2) 중앙 관리(Phase 10): /var/lib/lac/ssh/id_ed25519 (lac 전용, 없을 때만 만듦) - 노드에 공개키만 등록
+#       Phase 11: 실행할 때마다 키·known_hosts·hosts.json 소유자(lac)와 권한(0600)을 바로잡는다.
+#
+# 키 교체: sudo sh deploy/install-service.sh --rotate-key
+#   지금 키를 ssh/retired/ 로 옮기고 새 키를 만든다. 그 뒤 노드마다 새 공개키로 install-node.sh 를 다시 실행하면
+#   노드의 authorized_keys 가 새 키 하나로 바뀌어 옛 키는 더 이상 접속할 수 없다 (그 사이 노드는 '연결 안 됨').
 #
 # 다시 실행해도 된다 (코드 갱신용). 기존 /var/lib/lac 데이터는 덮어쓰지 않는다.
 # 되돌리기: sudo sh deploy/uninstall-service.sh
@@ -24,6 +30,12 @@ if [ "$(id -u)" != 0 ]; then
     echo "root 권한이 필요합니다: sudo sh $0" >&2
     exit 1
 fi
+ROTATE=0
+case "${1:-}" in
+    "") ;;
+    --rotate-key) ROTATE=1 ;;
+    *) echo "사용법: sudo sh $0 [--rotate-key]" >&2; exit 1 ;;
+esac
 INVOKER=${SUDO_USER:-}
 for f in app.py collectors.py lac/__init__.py helper/install.sh deploy/lac-web.service deploy/lac-tui; do
     [ -f "$SRC/$f" ] || { echo "저장소 파일이 없습니다: $SRC/$f" >&2; exit 1; }
@@ -97,6 +109,28 @@ if [ -n "$INVOKER" ] && [ "$INVOKER" != root ] && ! grep -qx "$INVOKER" "$PROT";
 fi
 chown root:root "$PROT"; chmod 0644 "$PROT"
 echo "보호 관리자: $(grep -v '^#' "$PROT" | tr '\n' ' ')"
+
+echo "== 5-2) 중앙 관리 SSH 키 ($DATA/ssh)"
+install -d -o "$ACCOUNT" -g "$ACCOUNT" -m 0700 "$DATA/ssh" "$DATA/ssh/cm"
+if [ "$ROTATE" = 1 ] && [ -f "$DATA/ssh/id_ed25519" ]; then
+    STAMP=$(date +%Y%m%d-%H%M%S)
+    install -d -o root -g root -m 0700 "$DATA/ssh/retired"
+    mv "$DATA/ssh/id_ed25519" "$DATA/ssh/retired/id_ed25519.$STAMP"
+    mv "$DATA/ssh/id_ed25519.pub" "$DATA/ssh/retired/id_ed25519.$STAMP.pub" 2>/dev/null || true
+    rm -f "$DATA/ssh/cm/"* 2>/dev/null || true
+    echo "옛 키를 $DATA/ssh/retired/ 로 옮겼습니다 (root 전용). 노드마다 새 공개키로 install-node.sh 를 다시 실행하세요."
+fi
+if [ ! -f "$DATA/ssh/id_ed25519" ]; then
+    sudo -u "$ACCOUNT" /usr/bin/ssh-keygen -q -t ed25519 -N "" -C "lac-central@$(hostname)" -f "$DATA/ssh/id_ed25519"
+fi
+[ -f "$DATA/ssh/known_hosts" ] || sudo -u "$ACCOUNT" sh -c "umask 077; : > '$DATA/ssh/known_hosts'"
+# 소유자·권한 바로잡기 (Phase 11: LAC 가 노드 접속 전에 점검하고, 맞지 않으면 접속하지 않는다)
+for f in "$DATA/ssh/id_ed25519" "$DATA/ssh/known_hosts" "$DATA/hosts.json"; do
+    [ -f "$f" ] && [ ! -L "$f" ] && chown "$ACCOUNT:$ACCOUNT" "$f" && chmod 0600 "$f"
+done
+[ -f "$DATA/ssh/id_ed25519.pub" ] && chown "$ACCOUNT:$ACCOUNT" "$DATA/ssh/id_ed25519.pub" && chmod 0644 "$DATA/ssh/id_ed25519.pub"
+echo "공개키 (노드 설치 때 사용, 화면의 '서버 관리'에도 표시):"
+cat "$DATA/ssh/id_ed25519.pub"
 
 echo "== 6) 서비스·TUI 실행기"
 install -o root -g root -m 0644 "$SRC/deploy/lac-web.service" "$UNIT"

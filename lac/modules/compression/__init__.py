@@ -1,6 +1,7 @@
 """Compression 모듈 - 압축·해제·목록 조회 (LAC 실행 계정 권한)."""
 from flask import Blueprint, jsonify, render_template, request
 
+from lac.core.collect import collect
 from lac.core import jobs, ops
 
 from . import service
@@ -15,7 +16,7 @@ def page():
 
 @bp.get("/api/compression/list")
 def api_list():
-    return jsonify(service.list_archive(request.args.get("path", "")))
+    return jsonify(collect("compression.list_archive", raw=request.args.get("path", "")))
 
 
 @bp.post("/api/compression/create")

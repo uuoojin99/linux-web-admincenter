@@ -130,6 +130,7 @@ def list_dir(raw) -> dict:
 @bp.get("/api/fs/list")
 def api_list():
     try:
-        return jsonify(list_dir(request.args.get("path", "/")))
+        from .collect import collect
+        return jsonify(collect("fs.list", raw=request.args.get("path", "/")))
     except FsError as exc:
         return ops.bad(str(exc))

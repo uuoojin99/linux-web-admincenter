@@ -38,6 +38,12 @@ def check(*, port: int | None = None, api: bool = True) -> list[tuple]:
     admins = list(auth.load_admins())
     out.append(_item(bool(admins), "admins", ", ".join(admins) or "없음: python3 -m lac.cli set-password <이름>"))
 
+    from . import hosts   # 중앙 관리 SSH 키 (Phase 11) - 노드를 등록했을 때만 필수
+    bad = hosts.key_check()
+    n = len(hosts.load())
+    out.append(_item(not bad if n else (None if bad else True), "ssh_key",
+                     (", ".join(bad) if bad else f"{hosts.key_path()} 0600") + f" · 등록 노드 {n}"))
+
     s = privilege.status(fresh=True)
     out.append(_item(s["available"], "helper",
                      " ".join(f"{k}={s[k]}" for k in ("installed", "secure", "sudo_allowed"))))

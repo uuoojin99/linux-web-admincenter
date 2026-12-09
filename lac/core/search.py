@@ -4,6 +4,7 @@
   메뉴(모듈 이름·설명·기능), 명령어 가이드, 사용자, 그룹, 서비스, 설치된 패키지,
   백업 설정(helper 가 있을 때), 무결성 기준선, 최근 감사 기록.
 결과는 종류별 최대 LIMIT 개, 누르면 해당 화면으로 이동한다(?q= 로 화면의 필터 입력란을 채움).
+사용자·그룹·서비스·패키지·백업은 지금 고른 서버(Phase 10)에서 읽는다 (캐시도 서버별).
 """
 from __future__ import annotations
 
@@ -13,7 +14,8 @@ from urllib.parse import quote
 
 from flask import Blueprint, jsonify, request
 
-from . import audit, runner
+from . import audit
+from .collect import collect
 from .i18n import get_lang, t
 
 LIMIT = 8
@@ -25,6 +27,8 @@ bp = Blueprint("search", __name__)
 
 
 def _cached(key: str, fn) -> list:
+    from .context import host
+    key = f"{host()}:{key}"   # 서버별로 따로
     now = time.time()
     with _cache_lock:
         hit = _cache.get(key)
@@ -83,23 +87,20 @@ def _commands(q):
 
 
 def _users(q):
-    import collectors
-    rows = _cached("users", collectors.get_users)
+    rows = _cached("users", lambda: collect("users.list"))
     return [{"title": u["name"], "subtitle": f"UID {u.get('uid')} · {u.get('gecos') or u.get('shell') or ''}".strip(" ·"),
              "url": _link("/users", u["name"])}
             for u in _ranked(q, rows, lambda u: (u["name"], u.get("gecos"), str(u.get("uid"))))]
 
 
 def _groups(q):
-    import collectors
-    rows = _cached("groups", collectors.get_groups)
+    rows = _cached("groups", lambda: collect("groups.list"))
     return [{"title": g["name"], "subtitle": f"GID {g.get('gid')}", "url": _link("/groups", g["name"])}
             for g in _ranked(q, rows, lambda g: (g["name"], str(g.get("gid"))))]
 
 
 def _services(q):
-    from lac.modules.services import service as svc
-    rows = _cached("services", svc.list_services)
+    rows = _cached("services", lambda: collect("services.list"))
     return [{"title": s["unit"], "subtitle": f"{s['active']} · {s.get('description') or ''}".strip(" ·"),
              "url": _link("/services", s["unit"].removesuffix(".service"))}
             for s in _ranked(q, rows, lambda s: (s["unit"].removesuffix(".service"), s.get("description")))]
@@ -107,10 +108,8 @@ def _services(q):
 
 def _packages(q):
     def load():
-        out = runner.run("dpkg-query", ["-W", "-f", r"${Package}\t${Version}\t${db:Status-Abbrev}\t${binary:Summary}\n"],
-                         timeout=30).stdout
-        return [dict(zip(("name", "version", "status", "summary"), l.split("\t", 3)))
-                for l in out.splitlines() if l.count("\t") >= 3 and l.split("\t")[2].startswith("ii")]
+        return [{"name": p["name"], "version": p.get("version", ""), "summary": p.get("summary") or ""}
+                for p in collect("packages.installed")]
     rows = _cached("packages", load)
     return [{"title": p["name"], "subtitle": f"{p['version']} · {p['summary']}", "url": _link("/packages", p["name"])}
             for p in _ranked(q, rows, lambda p: (p["name"], p["summary"]))]

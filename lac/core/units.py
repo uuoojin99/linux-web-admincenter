@@ -54,6 +54,9 @@ def unit_detail(unit: str, unit_re: re.Pattern, *, record_action: str | None = N
 
 
 def record_once(action: str, job: dict) -> None:
+    from .context import node_mode
+    if node_mode():   # 노드에서 대신 조회할 때는 기록하지 않는다 (중앙이 기록 - Phase 12)
+        return
     path = lac_home() / "units_recorded.json"
     try:
         seen = set(json.loads(path.read_text()))

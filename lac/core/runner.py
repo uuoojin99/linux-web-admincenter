@@ -33,6 +33,8 @@ ALLOWED_COMMANDS: dict[str, tuple[str, ...]] = {
     "findmnt": ("/usr/bin/findmnt", "/bin/findmnt"),      # Storage (조회)
     "gpg": ("/usr/bin/gpg",),                             # Encryption: 파일 암호화·복호화 (LAC 계정 권한)
     "man": ("/usr/bin/man",),                             # Command Guide: 설명서 보기 (읽기 전용)
+    "ssh": ("/usr/bin/ssh",),                             # 중앙 관리: 노드의 lac-gateway 호출 (lac.core.target)
+    "ssh-keyscan": ("/usr/bin/ssh-keyscan",),             # 중앙 관리: 서버 등록 때 호스트 키 지문 확인 (로그인 안 함)
 }
 # 명령별로 추가를 허용하는 환경 변수
 EXTRA_ENV_ALLOWED = {"man": {"MANWIDTH"}}

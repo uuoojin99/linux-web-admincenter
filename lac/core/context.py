@@ -6,6 +6,10 @@ set_local() 로 정한 값을 쓴다. 감사 기록·작업·언어 선택이 �
   웹  : user=세션 관리자, interface="web", source=요청 IP, lang=쿠키
   TUI : set_local(user=..., interface="tui", source=SSH IP 또는 "local", lang=...)
   그 밖(테스트 등 요청 밖, set_local 없음): user=None, interface="web", source=None (기존 동작 유지)
+
+대상 서버(target): 조회(collect)·helper 호출이 향하는 서버. 기본은 지금 서버(LocalTarget).
+  웹 요청 안에서는 use_target() 으로 그 요청의 대상을 정한다 (Phase 10 에서 서버 선택과 연결).
+노드 모드(node_mode): 노드에서 python3 -m lac.node 로 중앙의 조회를 대신 실행할 때. 감사 기록 등 중앙이 할 일을 하지 않는다.
 """
 from __future__ import annotations
 
@@ -14,7 +18,8 @@ import threading
 DEFAULT_INTERFACE = "web"
 
 _lock = threading.Lock()
-_local: dict = {"user": None, "interface": None, "source": None, "lang": None}
+_local: dict = {"user": None, "interface": None, "source": None, "lang": None, "target": None}
+_node_mode = False
 
 
 def _in_request() -> bool:
@@ -70,3 +75,37 @@ def lang() -> str | None:
 def who() -> dict:
     """audit.record 에 그대로 넘길 user/interface/source."""
     return {"user": user(), "interface": interface(), "source": source()}
+
+
+def target():
+    """현재 대상 서버 (lac.core.target.Target)."""
+    from .target import LOCAL_TARGET
+    if _in_request():
+        from flask import g
+        t = g.get("lac_target")
+        if t is not None:
+            return t
+    return _local["target"] or LOCAL_TARGET
+
+
+def use_target(t) -> None:
+    """이 요청(요청 밖이면 이 프로세스)의 대상 서버를 정한다. None 이면 지금 서버."""
+    if _in_request():
+        from flask import g
+        g.lac_target = t
+    else:
+        set_local(target=t)
+
+
+def host() -> str:
+    """감사 로그·작업 기록에 남길 서버 이름 ('local' = 지금 서버)."""
+    return target().name
+
+
+def node_mode() -> bool:
+    return _node_mode
+
+
+def enter_node_mode() -> None:
+    global _node_mode
+    _node_mode = True

@@ -44,6 +44,7 @@ class Job:
         self.result = None
         self.error = None
         self.code = None
+        self.host = "local"   # 작업이 향한 서버
 
     def write(self, line: str) -> None:
         self.log.append(str(line)[:2000])
@@ -51,7 +52,7 @@ class Job:
             del self.log[:1000]
 
     def to_dict(self, *, log: bool = False) -> dict:
-        d = {"id": self.id, "kind": self.kind, "label": self.label, "user": self.user, "state": self.state,
+        d = {"id": self.id, "kind": self.kind, "label": self.label, "user": self.user, "host": self.host, "state": self.state,
              "started": self.started, "finished": self.finished, "error": self.error, "code": self.code,
              "result": self.result}
         if log:
@@ -96,6 +97,7 @@ def _from_row(r: dict) -> Job:
     j.state = r["state"] if r["state"] != "running" else "failed"  # 저장 당시 실행 중 → 그 프로세스가 끝남
     j.error, j.code, j.result = r.get("error"), r.get("code"), r.get("result")
     j.log = r.get("log", [])
+    j.host = r.get("host") or "local"
     return j
 
 
@@ -148,13 +150,14 @@ def _persist() -> None:
 def start(kind: str, label: str, fn, *, action: str, target: str | None = None, params: dict | None = None,
           interface: str | None = None) -> Job:
     from . import context
-    user, source = context.user(), context.source()
+    user, source, host = context.user(), context.source(), context.host()
     interface = interface or context.interface()
     with _lock:
         _load()
         if sum(1 for j in _jobs.values() if j.state == "running") >= MAX_RUNNING:
             raise JobError("jobs.busy")
         job = Job(kind, label, user)
+        job.host = host
         _jobs[job.id] = job
 
     def run():
@@ -168,7 +171,7 @@ def start(kind: str, label: str, fn, *, action: str, target: str | None = None, 
         job.finished = time.time()
         job.write(f"== {job.state}" + (f": {job.code} {job.error or ''}" if job.state == "failed" else ""))
         audit.record(action, "success" if job.state == "success" else "failure", user=user, interface=interface,
-                     source=source, target=target, params=params,
+                     source=source, target=target, params=params, host=host,
                      message=(f"{job.code}: {job.error}" if job.state == "failed" else f"job {job.id}")[:500])
         with _lock:
             _persist()

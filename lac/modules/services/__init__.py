@@ -1,6 +1,7 @@
 """Services 모듈 - systemd 서비스 목록·상태·로그, 시작/중지/재시작, 부팅 시 자동 실행."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 
 from . import service
@@ -15,7 +16,7 @@ def page():
 
 @bp.get("/api/services")
 def api_list():
-    return jsonify(services=service.list_services(), protected=service.protected_units())
+    return jsonify(services=collect("services.list"), protected=collect("services.protected"))
 
 
 @bp.get("/api/services/<unit>")
@@ -23,7 +24,7 @@ def api_detail(unit: str):
     u = service.normalize(unit)
     if not u:
         return ops.bad("services.invalid_unit")
-    return jsonify(service.detail(u))
+    return jsonify(collect("services.detail", unit=u))
 
 
 @bp.post("/api/services/<unit>/<op>")

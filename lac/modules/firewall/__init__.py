@@ -1,6 +1,7 @@
 """Firewall 모듈 - UFW 상태·규칙 조회, 규칙 추가·삭제(포트 허용·차단), 방화벽 켜기·끄기."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 
 from . import service
@@ -15,7 +16,7 @@ def page():
 
 @bp.get("/api/firewall")
 def api_status():
-    return jsonify(service.status())
+    return jsonify(collect("firewall.status"))
 
 
 @bp.post("/api/firewall/rules")

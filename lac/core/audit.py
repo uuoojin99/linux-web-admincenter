@@ -55,13 +55,20 @@ def module_of(action: str) -> str:
 def record(action: str, result: str, *, user: str | None = None, interface: str | None = None,
            source: str | None = None, target: str | None = None,
            params: dict | None = None, command: list[str] | None = None,
-           message: str | None = None) -> dict:
-    """result: 'success' | 'failure' | 'denied'. interface 를 생략하면 lac.core.context 의 값."""
+           message: str | None = None, host: str | None = None, rid: str | None = None) -> dict:
+    """result: 'success' | 'failure' | 'denied'. interface·host 를 생략하면 lac.core.context 의 값.
+
+    host: 작업이 향한 서버 ('local' = 지금 서버). 노드 모드(lac.node)에서는 기록하지 않는다 - 중앙이 기록한다.
+    rid : 노드 호출의 요청 ID (Phase 11). 노드 저널의 'lac-gateway ... rid=<값>' 과 같은 값이다.
+    """
+    from . import context
     if interface is None:
-        from .context import interface as _iface
-        interface = _iface()
+        interface = context.interface()
+    if host is None:
+        host = context.host()
     entry = {
         "ts": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "host": host,
         "user": user,
         "os_user": _os_user(),
         "sudo_user": os.environ.get("SUDO_USER") or None,  # lac-tui 래퍼: sudo -u lac 를 실행한 실제 사람
@@ -74,6 +81,10 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
         "result": result,
         "message": message,
     }
+    if rid:
+        entry["rid"] = rid
+    if context.node_mode():
+        return entry
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with _locked():
         _rotate_if_needed()
@@ -84,7 +95,7 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
     return entry
 
 
-JOURNAL_FIELDS = ("user", "os_user", "sudo_user", "interface", "source", "action", "target", "result")
+JOURNAL_FIELDS = ("user", "os_user", "sudo_user", "interface", "source", "action", "target", "result", "host", "rid")
 
 
 def _to_journal(entry: dict) -> None:
@@ -177,7 +188,7 @@ def _ts(e: dict) -> float:
 
 
 def matches(e: dict, f: dict) -> bool:
-    """f: since/until(epoch 초), user, module, action, result, interface, q(대소문자 무시 부분 일치)"""
+    """f: since/until(epoch 초), user, module, action, result, interface, host, q(대소문자 무시 부분 일치)"""
     ts = _ts(e)
     if f.get("since") is not None and ts < f["since"]:
         return False
@@ -192,6 +203,8 @@ def matches(e: dict, f: dict) -> bool:
     if f.get("result") and e.get("result") != f["result"]:
         return False
     if f.get("interface") and e.get("interface") != f["interface"]:
+        return False
+    if f.get("host") and (e.get("host") or "local") != f["host"]:   # Phase 9 이전 기록은 지금 서버
         return False
     if f.get("q") and f["q"].lower() not in json.dumps(e, ensure_ascii=False).lower():
         return False
@@ -232,11 +245,13 @@ def facets() -> dict:
             "actions": sorted({e["action"] for e in rows}),
             "modules": sorted({module_of(e["action"]) for e in rows}),
             "interfaces": sorted({e.get("interface") or "web" for e in rows}),
+            "hosts": sorted({e.get("host") or "local" for e in rows}),
             "files": [{"name": p.name, "size": p.stat().st_size} for p in files()],
             "max_bytes": MAX_BYTES, "rotate_keep": ROTATE_KEEP}
 
 
-EXPORT_FIELDS = ("ts", "user", "os_user", "sudo_user", "interface", "source", "action", "target", "result", "message", "command", "params")
+EXPORT_FIELDS = ("ts", "user", "os_user", "sudo_user", "interface", "source", "action", "target", "result", "message", "command", "params",
+                 "host", "rid")   # host(Phase 9)·rid(Phase 11, 노드 요청 ID) - 기존 열 순서를 바꾸지 않도록 끝에
 
 
 def export_csv(rows: list[dict]) -> str:

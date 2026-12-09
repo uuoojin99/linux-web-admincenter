@@ -1,6 +1,7 @@
 """Scheduler 모듈 - cron 작업 조회, 사용자별 등록·수정·삭제·일시 중지, 실행 주기 설정, 실행 이력."""
 from flask import Blueprint, jsonify, render_template, request
 
+from lac.core.collect import collect
 from lac.core import ops
 
 from . import service
@@ -15,12 +16,12 @@ def page():
 
 @bp.get("/api/scheduler")
 def api_overview():
-    return jsonify(service.overview())
+    return jsonify(collect("scheduler.overview"))
 
 
 @bp.get("/api/scheduler/history")
 def api_history():
-    return jsonify(history=service.history())
+    return jsonify(history=collect("scheduler.history"))
 
 
 @bp.get("/api/scheduler/preview")

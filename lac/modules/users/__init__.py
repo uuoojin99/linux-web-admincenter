@@ -1,6 +1,7 @@
 """Users 모듈 - 화면 + API. 시스템 데이터는 service 를 통해서만 접근."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 from lac.core.i18n import t
 
@@ -17,17 +18,17 @@ def page():
 # 기존 API (경로·응답 형식 유지, account 필드 추가)
 @bp.get("/api/users")
 def api_list():
-    return jsonify(service.list_users())
+    return jsonify(collect("users.list"))
 
 
 @bp.get("/api/users/meta")
 def api_meta():
-    return jsonify(shells=service.shells(), min_password=service.MIN_PASSWORD)
+    return jsonify(shells=collect("users.shells"), min_password=service.MIN_PASSWORD)
 
 
 @bp.get("/api/users/<name>")
 def api_detail(name: str):
-    detail = service.user_detail(name)
+    detail = collect("users.detail", name=name)
     if detail is None:
         return jsonify(error=t("users.not_found"), code="users.not_found"), 404
     return jsonify(detail)

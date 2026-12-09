@@ -1,6 +1,7 @@
 """Groups 모듈 - 화면 + API."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import ops
 
 from . import service
@@ -16,12 +17,12 @@ def page():
 # 기존 API (경로·응답 형식 유지)
 @bp.get("/api/groups")
 def api_list():
-    return jsonify(service.list_groups())
+    return jsonify(collect("groups.list"))
 
 
 @bp.get("/api/groups/meta")
 def api_meta():
-    defs = collectors_login_defs()
+    defs = collect("groups.login_defs")
     return jsonify(gid_min=defs[0], gid_max=defs[1])
 
 

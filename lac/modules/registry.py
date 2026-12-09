@@ -28,7 +28,7 @@ class Module:
 
     @property
     def path(self) -> str:
-        return "/" if self.id == "dashboard" else f"/{self.id}"
+        return f"/{self.id}"   # 대시보드도 /dashboard (메인 / 는 서버 목록, Phase 10)
 
 
 MODULES: tuple[Module, ...] = (

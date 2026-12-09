@@ -101,13 +101,27 @@ window.LAC = (() => {
   }
   initUserMenu();
 
+  // 머리글 서버 선택
+  document.getElementById("host-select")?.addEventListener("change", async (e) => {
+    try {
+      await send("/api/hosts/select", "POST", { name: e.target.value });
+      location.reload();
+    } catch (err) { showError(err); }
+  });
+
   // ------------------------------------------------------------ 관리자 권한(helper) 사용 가능 여부
   const priv = document.querySelector('meta[name="lac-priv"]')?.content === "1";
+  // 고른 서버 (Phase 10): 노드를 고른 동안은 조회만 - 변경 버튼을 모두 비활성화 (서버도 거부한다)
+  const host = document.querySelector('meta[name="lac-host"]')?.content || "local";
+  const remote = host !== "local";
 
-  // 변경 버튼: helper 가 없으면 비활성화하고 이유를 툴팁으로 보여 준다
+  // 변경 버튼: helper 가 없거나 노드를 고른 상태면 비활성화하고 이유를 툴팁으로 보여 준다
   function actionButton(label, onClick, { danger = false, needsPriv = true, title = "" } = {}) {
     const b = el("button", { type: "button", class: `btn small-btn${danger ? " danger" : ""}` }, label);
-    if (needsPriv && !priv) {
+    if (remote) {
+      b.disabled = true;
+      b.title = t("target.read_only", { name: host });
+    } else if (needsPriv && !priv) {
       b.disabled = true;
       b.title = t("priv.unavailable");
     } else if (title) b.title = title;
@@ -668,6 +682,6 @@ window.LAC = (() => {
     });
   })();
 
-  return { t, el, chip, getJSON, send, showError, fmt, settings, priv, actionButton, toast, act, form,
+  return { t, el, chip, getJSON, send, showError, fmt, settings, priv, remote, host, actionButton, toast, act, form,
            confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText, pickPath };
 })();

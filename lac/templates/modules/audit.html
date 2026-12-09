@@ -27,6 +27,7 @@
       <label>{{ t('audit.f.result') }} <select name="result"><option value="">{{ t('audit.any') }}</option>
         {% for r in ['success', 'failure', 'denied'] %}<option value="{{ r }}">{{ t('audit.result.' ~ r) }}</option>{% endfor %}</select></label>
       <label>{{ t('audit.f.interface') }} <select name="interface"><option value="">{{ t('audit.any') }}</option></select></label>
+      <label>{{ t('audit.f.host') }} <select name="host"><option value="">{{ t('audit.any') }}</option></select></label>
       <label class="grow">{{ t('audit.f.q') }} <input type="search" name="q" data-url-filter maxlength="200" placeholder="{{ t('audit.q_ph') }}"></label>
       <div class="toolbar filter-actions">
         <button class="btn primary" type="submit">{{ t('audit.apply') }}</button>

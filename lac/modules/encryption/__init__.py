@@ -1,6 +1,7 @@
 """Encryption 모듈 - LUKS 볼륨 조회·열기·닫기, GPG 파일 암호화·복호화."""
 from flask import Blueprint, jsonify, render_template
 
+from lac.core.collect import collect
 from lac.core import jobs, ops
 
 from . import service
@@ -15,7 +16,7 @@ def page():
 
 @bp.get("/api/encryption")
 def api_overview():
-    return jsonify(**service.overview(), jobs=jobs.recent("encryption"))
+    return jsonify(**collect("encryption.overview"), jobs=jobs.recent("encryption"))
 
 
 @bp.post("/api/encryption/open")

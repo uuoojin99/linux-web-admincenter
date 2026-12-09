@@ -82,7 +82,7 @@ class DashboardWebTest(Base):
 
     def test_dashboard_has_18_cards_and_icons(self):
         self.login()
-        html = self.c.get("/").get_data(as_text=True)
+        html = self.c.get("/dashboard").get_data(as_text=True)
         self.assertEqual(html.count('class="module-card"'), 18)
         for m in MODULES:
             self.assertIn(f'href="{m.path}"', html)
@@ -94,10 +94,10 @@ class DashboardWebTest(Base):
 
     def test_card_language(self):
         self.login()
-        ko = self.c.get("/").get_data(as_text=True)
+        ko = self.c.get("/dashboard").get_data(as_text=True)
         self.assertIn("사용자 계정을 조회하고 관리합니다", ko)
         self.c.get("/lang/en")
-        en = self.c.get("/").get_data(as_text=True)
+        en = self.c.get("/dashboard").get_data(as_text=True)
         self.assertIn("View and manage user accounts", en)
         self.assertNotIn("사용자 계정을 조회하고 관리합니다", en)
         self.assertIn(">Users<", en.replace("\n", "").replace("  ", ""))

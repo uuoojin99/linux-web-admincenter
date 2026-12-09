@@ -15,8 +15,9 @@ from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
 
 import collectors
-from lac.core import auth, fs, i18n, jobs, privilege, runner, search
+from lac.core import auth, fs, hosts, i18n, jobs, privilege, runner, search
 from lac.core.config import VERSION, secret_key
+from lac.core.target import TargetError
 from lac.modules.registry import BY_ID, MODULES
 
 PROJECT_DIR = str(__import__("pathlib").Path(__file__).resolve().parent.parent)
@@ -56,7 +57,9 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(jobs.bp)
     app.register_blueprint(search.bp)
     app.register_blueprint(fs.bp)
+    app.register_blueprint(hosts.bp)
     app.before_request(auth.guard)
+    app.before_request(hosts.apply_selection)   # 고른 서버를 요청의 대상으로 (인증 확인 뒤)
 
     _register_modules(app)
     _register_template_context(app)
@@ -111,6 +114,7 @@ def _register_template_context(app: Flask) -> None:
             "project_dir": PROJECT_DIR,
             "install_cmd": install_command(),
             "priv_available": bool(auth.current_user()) and privilege.status()["available"],
+            **(hosts.template_values() if auth.current_user() else {"lac_hosts": [], "lac_host": "local"}),
             "priv_outdated": bool(auth.current_user()) and privilege.status().get("outdated", False),
         }
 
@@ -151,3 +155,10 @@ def _register_error_handlers(app: Flask) -> None:
     @app.errorhandler(privilege.PrivilegeError)
     def priv_error(exc: privilege.PrivilegeError):
         return respond(status_of.get(exc.code, 403), exc.code, exc.detail)
+
+    @app.errorhandler(TargetError)
+    def target_error(exc: TargetError):
+        # 노드 연결·응답 문제는 502, 잘못된 요청은 400
+        status = {"target.unknown_host": 404, "target.exists": 409, "target.read_only": 403,
+                  "target.fingerprint_unconfirmed": 400, "target.too_many": 400}.get(exc.code)
+        return respond(status or (400 if exc.code.startswith("target.invalid") else 502), exc.code, exc.detail)
