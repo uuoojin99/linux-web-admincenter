@@ -1,8 +1,10 @@
-"""Phase 9 (중앙 관리 기반) 테스트 - 대상 서버(Target), 조회 등록부(collect), 노드 실행기(lac.node), 서버 이름 기록.
+"""Phase 9 (중앙 관리 기반)·Phase 12 (노드 무설치) 테스트 - 대상 서버(Target), 조회 등록부(collect), 전송 묶음, 서버 이름 기록.
 
-시스템을 바꾸지 않는다. 원격 노드는 가짜 ssh 로 흉내 낸다: 가짜 ssh 는 '--' 뒤의 원격 명령을 받아
-  collect <이름> → 이 저장소의 python3 -m lac.node collect <이름> 을 별도 프로세스(노드 모드, 별도 LAC_HOME)로 실행
-  helper <작업>  → 테스트가 정한 helper 응답을 그대로 출력
+시스템을 바꾸지 않는다. 원격 노드는 가짜 ssh 로 흉내 낸다 (Phase 12 전송 방식):
+  - '--' 뒤 원격 명령이 고정 로더 문자열(payload.remote_command)인지 확인한다. 다르면 거부(127).
+  - 조회 명령이면 받은 표준입력(로더 2단계 + zip 묶음 + 봉투)을 그대로 /usr/bin/python3 -I -c <STAGE1> 에 넘긴다
+    → 이 저장소에 설치된 LAC 없이, 묶음만으로 노드 실행기(lac.remote)가 돈다 (별도 HOME·TMPDIR).
+  - root 명령(sudo -n …)이면 테스트가 정한 helper 응답을 출력한다 (실제 root 실행은 하지 않음).
 그래서 'SSH 를 거친 조회'가 '지금 서버에서 바로 한 조회'와 같은 응답인지 비교할 수 있다.
 """
 import json
@@ -16,42 +18,61 @@ from unittest import mock
 
 from test_app import ROOT, Base
 
-from lac.core import audit, collect, context, jobs, ops, privilege, runner
+from lac.core import audit, collect, context, jobs, ops, payload, privilege, runner
 from lac.core.target import LOCAL_TARGET, SSHTarget, TargetError
 
 FAKE_SSH = r'''#!{python}
 import json, os, subprocess, sys
+sys.path.insert(0, {root!r})
+from lac.core import payload
 args = sys.argv[1:]
 remote = args[args.index("--") + 1:]
-if remote and remote[-1].startswith("rid="):   # 중앙이 붙이는 요청 ID (Phase 11) - 게이트웨이처럼 떼어 낸다
-    remote = remote[:-1]
+data = sys.stdin.buffer.read()
+
+
+def envelope(b):
+    """표준입력 틀에서 봉투만 꺼낸다 (STAGE2 길이·소스, LAC1 zip, 봉투)."""
+    i = b.index(b"\n"); p = i + 1 + int(b[:i])
+    j = b.index(b"\n", p); p = j + 1 + int(b[p:j].split()[1])
+    k = b.index(b"\n", p)
+    return json.loads(b[k + 1:k + 1 + int(b[p:k])])
+
+
+try:
+    env = envelope(data)
+except Exception:
+    env = None
 with open({log!r}, "a") as f:
-    f.write(json.dumps(args) + "\n")
+    f.write(json.dumps({{"args": args, "env": env, "stdin_bytes": len(data)}}) + "\n")
 mode = open({mode!r}).read().strip() if os.path.exists({mode!r}) else ""
 if mode == "down":
     sys.stderr.write("ssh: connect to host node1 port 22: Connection refused\n"); sys.exit(255)
-if mode == "busy":
-    sys.stdout.write(json.dumps({{"ok": False, "code": "target.busy", "detail": "lac-gateway: busy"}}) + "\n"); sys.exit(1)
 if mode == "hostkey":
     sys.stderr.write("Host key verification failed.\n"); sys.exit(255)
-if remote[:1] == ["collect"]:
-    env = {{"PATH": "/usr/bin:/bin", "LAC_HOME": {node_home!r}, "LAC_AUDIT_SYSLOG": "0", "LC_ALL": "C.UTF-8"}}
-    code = "import sys, runpy; sys.path.insert(0, %r); runpy.run_module('lac.node', run_name='__main__')" % {root!r}
-    cp = subprocess.run([sys.executable, "-c", code, *remote], input=sys.stdin.read(), capture_output=True, text=True, env=env)
-    sys.stdout.write(cp.stdout); sys.stderr.write(cp.stderr); sys.exit(cp.returncode)
-if remote == ["version"]:
-    sys.stdout.write(json.dumps({{"ok": True, "data": {{"version": "test", "code": "c", "helper": "h", "userjob": "u", "gateway": "g", "hostname": "node1"}}}}) + "\n"); sys.exit(0)
-if remote[:1] == ["helper"]:
-    sys.stdin.read()
+if mode == "legacy":   # 옛 방식 노드: 강제 명령 lac-gateway 가 모르는 명령을 거부
+    sys.stdout.write(json.dumps({{"ok": False, "code": "target.invalid", "detail": "lac-gateway: refused"}}) + "\n"); sys.exit(1)
+if remote == [payload.remote_command(False)]:
+    penv = {{"PATH": "/usr/bin:/bin", "HOME": {node_home!r}, "TMPDIR": {node_tmp!r}, "LC_ALL": "C.UTF-8"}}
+    cp = subprocess.run(["/usr/bin/python3", "-I", "-c", payload.STAGE1], input=data, capture_output=True, env=penv,
+                        cwd={node_home!r})
+    out = cp.stdout.decode()
+    if env and env.get("kind") == "probe" and cp.returncode == 0:   # sudo 가능 여부만 테스트가 정한다
+        body = json.loads(out)
+        body["data"]["sudo"] = mode != "nosudo"
+        out = json.dumps(body) + "\n"
+    sys.stdout.write(out); sys.stderr.write(cp.stderr.decode()); sys.exit(cp.returncode)
+if remote == [payload.remote_command(True)]:
+    if mode == "nosudo":
+        sys.stderr.write("sudo: a password is required\n"); sys.exit(1)
     sys.stdout.write(open({helper_reply!r}).read()); sys.exit(0)
-sys.exit(2)
+sys.stderr.write("fake ssh: unexpected remote command\n"); sys.exit(127)
 '''
 
 
-def remote_cmd(call: list) -> list:
-    """가짜 ssh 기록 한 줄에서 원격 명령 ('--' 뒤, 요청 ID 제외)."""
-    c = call[call.index("--") + 1:]
-    return c[:-1] if c and c[-1].startswith("rid=") else c
+def remote_cmd(call: dict) -> list:
+    """가짜 ssh 기록 한 줄에서 봉투의 종류·이름 (예: ["collect", "users.list"])."""
+    env = call.get("env") or {}
+    return [env.get("kind"), env.get("name")] if env.get("name") else [env.get("kind")]
 
 
 class FakeNode:
@@ -60,14 +81,15 @@ class FakeNode:
         self.ssh = os.path.join(self.dir, "ssh")
         self.log, self.mode = os.path.join(self.dir, "calls.log"), os.path.join(self.dir, "mode")
         self.reply = os.path.join(self.dir, "helper.json")
-        self.home = os.path.join(self.dir, "home")
+        self.home, self.tmp = os.path.join(self.dir, "home"), os.path.join(self.dir, "tmp")
         os.mkdir(self.home, 0o700)
+        os.mkdir(self.tmp, 0o700)
         Path(self.ssh).write_text(FAKE_SSH.format(python=sys.executable, log=self.log, mode=self.mode, root=str(ROOT),
-                                                  node_home=self.home, helper_reply=self.reply))
+                                                  node_home=self.home, node_tmp=self.tmp, helper_reply=self.reply))
         os.chmod(self.ssh, stat.S_IRWXU)
         self.set_reply({"ok": True, "data": {"done": 1}, "output": "", "commands": [["/usr/sbin/useradd", "x"]]})
-        self.target = SSHTarget("node1", "192.0.2.10", key="/var/lib/lac/ssh/id_ed25519",
-                                known_hosts="/var/lib/lac/ssh/known_hosts")
+        self.target = SSHTarget("node1", "192.0.2.10", user="admin", key="/var/lib/lac/ssh/id_ed25519",
+                                known_hosts="/var/lib/lac/ssh/known_hosts", protected_users=["admin", "ops"])
         self.patch = mock.patch.dict(runner.ALLOWED_COMMANDS, {"ssh": (self.ssh,)})
 
     def set_reply(self, body):
@@ -79,6 +101,10 @@ class FakeNode:
     def calls(self):
         return [json.loads(l) for l in Path(self.log).read_text().splitlines()] if os.path.exists(self.log) else []
 
+    def leftovers(self) -> list[str]:
+        """노드 쪽에 남은 파일 (HOME·TMPDIR)."""
+        return sorted(os.listdir(self.home) + os.listdir(self.tmp))
+
     def cleanup(self):
         import shutil
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -86,22 +112,24 @@ class FakeNode:
 
 class SSHTargetTest(unittest.TestCase):
     def test_ssh_args_are_strict(self):
-        t = SSHTarget("node1", "node1.lan", port=2222, key="/k", known_hosts="/kh", control_dir="/c")
-        a = t.ssh_args(["collect", "users.list"])
+        t = SSHTarget("node1", "node1.lan", port=2222, user="admin", key="/k", known_hosts="/kh", control_dir="/c")
+        a = t.ssh_args(payload.remote_command(False))
         joined = " ".join(a)
         for opt in ("BatchMode=yes", "StrictHostKeyChecking=yes", "UserKnownHostsFile=/kh", "GlobalKnownHostsFile=/dev/null",
-                    "IdentitiesOnly=yes", "ForwardAgent=no", "ClearAllForwardings=yes", "ControlMaster=auto"):
+                    "IdentitiesOnly=yes", "ForwardAgent=no", "ClearAllForwardings=yes", "ControlMaster=auto",
+                    "PermitLocalCommand=no"):
             self.assertIn(opt, joined)
-        self.assertEqual(a[a.index("-l") + 1:a.index("-l") + 3], ["lac", "node1.lan"])
+        self.assertEqual(a[a.index("-l") + 1:a.index("-l") + 3], ["admin", "node1.lan"])
         self.assertEqual(a[a.index("-p") + 1], "2222")
-        self.assertEqual(a[-3:], ["--", "collect", "users.list"])
+        self.assertEqual(a[-2:], ["--", payload.remote_command(False)])
         self.assertIn("-T", a)   # 터미널 없음
 
     def test_invalid_settings(self):
         for kw, code in (({"name": "local", "host": "h"}, "target.invalid_name"), ({"name": "Bad_Name", "host": "h"}, "target.invalid_name"),
                          ({"name": "n1", "host": "-oProxyCommand=x"}, "target.invalid_host"),
                          ({"name": "n1", "host": "h", "port": 0}, "target.invalid_port"),
-                         ({"name": "n1", "host": "h", "user": "a b"}, "target.invalid_user")):
+                         ({"name": "n1", "host": "h", "user": "a b"}, "target.invalid_user"),
+                         ({"name": "n1", "host": "h", "user": "root"}, "target.invalid_user")):
             with self.assertRaises(TargetError) as cm:
                 SSHTarget(kw.pop("name"), kw.pop("host"), **kw)
             self.assertEqual(cm.exception.code, code)
@@ -153,7 +181,7 @@ class RegistryTest(unittest.TestCase):
 
 
 class RemoteParityTest(Base):
-    """같은 API 를 지금 서버로 / 가짜 노드(SSH → lac.node)로 불러 응답을 비교한다."""
+    """같은 API 를 지금 서버로 / 가짜 노드(SSH → 무설치 실행기 lac.remote)로 불러 응답을 비교한다."""
 
     @classmethod
     def setUpClass(cls):
@@ -200,7 +228,7 @@ class RemoteParityTest(Base):
 
     def test_node_does_not_write_audit(self):
         self.get("/api/users", True)
-        self.assertEqual(os.listdir(self.node.home), [])   # 노드 모드: 감사 로그·기록 파일 없음
+        self.assertEqual(self.node.leftovers(), [])   # 노드 모드: 감사 로그·기록 파일·임시 디렉터리 없음
 
 
 class RemoteHelperTest(unittest.TestCase):
@@ -222,8 +250,11 @@ class RemoteHelperTest(unittest.TestCase):
         self.assertEqual(remote_cmd(self.node.calls()[-1]), ["helper", "user.create"])
         rid = rec.call_args.kwargs["rid"]   # 감사 기록의 요청 ID = 노드로 보낸 rid (Phase 11)
         self.assertRegex(rid, r"^[0-9a-f]{16}$")
-        self.assertEqual(self.node.calls()[-1][-1], f"rid={rid}")
-        self.assertNotIn("secret-pass", json.dumps(self.node.calls()))   # 비밀 값은 stdin 으로만
+        last = self.node.calls()[-1]
+        self.assertEqual(last["env"]["rid"], rid)                       # rid 는 stdin 봉투로
+        self.assertEqual(last["env"]["node"], {"protected_users": ["admin", "ops"]})   # 노드별 설정은 중앙 등록 정보에서
+        self.assertEqual(last["args"][-1], payload.remote_command(True))  # 원격 명령은 고정 로더뿐
+        self.assertNotIn("secret-pass", json.dumps(last["args"]))       # 비밀 값은 stdin 으로만
 
     def test_perform_refused_and_unreachable(self):
         self.node.set_reply({"ok": False, "code": "helper.protected", "detail": "guru"})
@@ -255,18 +286,37 @@ class HostRecordTest(Base):
     def test_audit_host_field_filter_and_export(self):
         e = audit.record("user.create", "success", target="a")
         self.assertEqual(e["host"], "local")
-        audit.record("user.create", "success", target="b", host="node1")
-        self.assertEqual({r["target"] for r in audit.query({"host": "node1"})["entries"]}, {"b"})
-        self.assertIn("node1", audit.facets()["hosts"])
+        audit.record("user.create", "success", target="b", host="nodeaudit")
+        self.assertEqual({r["target"] for r in audit.query({"host": "nodeaudit"})["entries"]}, {"b"})
+        self.assertIn("nodeaudit", audit.facets()["hosts"])
         text = audit.export_csv(audit.export_rows({}))
         self.assertTrue(text.splitlines()[0].startswith("ts,user,os_user"))   # 기존 열 순서 유지
         self.assertTrue(text.splitlines()[0].endswith(",host,rid"))   # Phase 9 host, Phase 11 rid 는 끝에
-        e = audit.record("user.create", "success", target="c", host="node1", rid="0123456789abcdef")
+        e = audit.record("user.create", "success", target="c", host="nodeaudit", rid="0123456789abcdef")
         self.assertEqual(e["rid"], "0123456789abcdef")
         self.assertNotIn("rid", audit.record("user.create", "success", target="d"))   # 지금 서버 작업에는 없음
         self.assertEqual({r["target"] for r in audit.query({"q": "0123456789abcdef"})["entries"]}, {"c"})   # 요청 ID 로 찾기
 
     def test_job_host(self):
         with mock.patch.object(context, "target", return_value=SSHTarget("node2", "h")):
-            j = jobs.start("compression", "t", lambda job: {}, action="compress.create")
+            j = jobs.start("compression", "t", lambda job: {}, action="compress.create", remote_ok=True)
+            with self.assertRaises(jobs.JobError) as cm:   # 이 프로세스 파일을 다루는 작업은 노드를 고른 상태에서 시작하지 않음
+                jobs.start("compression", "t", lambda job: {}, action="compress.create")
+        self.assertEqual(cm.exception.code, "target.local_only")
         self.assertEqual(j.to_dict()["host"], "node2")
+
+    def test_job_thread_keeps_target(self):
+        """백그라운드 작업 스레드는 시작한 요청의 대상 서버를 이어 받는다 (노드 작업은 끝까지 그 노드로)."""
+        node = SSHTarget("node3", "h")
+        seen = []
+        with mock.patch.object(context, "_local", {**context._local, "target": None}):
+            context.use_target(None)
+            with mock.patch("lac.core.context._in_request", return_value=False):
+                context.set_local(target=node)
+                try:
+                    j = jobs.start("integrity", "t", lambda job: seen.append(context.target().name) or {}, action="integrity.check",
+                                   remote_ok=True)
+                finally:
+                    context.set_local(target=None)
+                jobs.wait(j.id, 5)
+        self.assertEqual(seen, ["node3"])

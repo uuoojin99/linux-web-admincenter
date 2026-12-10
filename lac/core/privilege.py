@@ -89,16 +89,18 @@ def helper_module():
     """저장소의 helper/lac-helper 를 모듈로 불러온다 (경로 정책 공유·테스트용, 실행은 하지 않음)."""
     global _helper_mod
     if _helper_mod is None:
-        import importlib.machinery
-        import importlib.util
-        from pathlib import Path
-        src = Path(__file__).resolve().parents[2] / "helper" / "lac-helper"
-        loader = importlib.machinery.SourceFileLoader("lac_helper", str(src))
-        spec = importlib.util.spec_from_loader("lac_helper", loader)
-        mod = importlib.util.module_from_spec(spec)
-        loader.exec_module(mod)
-        _helper_mod = mod
+        _helper_mod = load_helper()
     return _helper_mod
+
+
+def load_helper():
+    """helper 소스를 새 모듈로 불러온다. 노드 무설치 실행에서는 묶음 안의 소스 (Phase 12)."""
+    import types
+    from . import payload
+    mod = types.ModuleType("lac_helper")
+    mod.__file__ = str(payload.ROOT / "helper" / "lac-helper")
+    exec(compile(payload.read_text("helper/lac-helper"), mod.__file__, "exec"), mod.__dict__)
+    return mod
 
 
 def status(*, fresh: bool = False) -> dict:
@@ -110,7 +112,18 @@ def status(*, fresh: bool = False) -> dict:
     return _status_cache[1]
 
 
+def _node_status() -> dict:
+    """노드 무설치 실행 (Phase 12): helper 는 묶음 안에 있고, root 는 sudo -n /usr/bin/python3 로 얻는다."""
+    from lac import remote
+    ok = remote.sudo_ok()
+    return {"helper": "sudo -n /usr/bin/python3 (LAC payload)", "installed": True, "outdated": False, "secure": True,
+            "sudo_allowed": ok, "available": ok, "node": True, "actions": sorted(PRIVILEGED_ACTIONS)}
+
+
 def _compute_status() -> dict:
+    from . import payload
+    if payload.on_node():
+        return _node_status()
     installed = os.path.isfile(HELPER_PATH)
     secure = installed and _helper_secure(HELPER_PATH)
     sudo_ok = False
@@ -151,6 +164,15 @@ def run_privileged(action: str, params: dict | None = None, *, timeout: int = 90
         raise PrivilegeError("priv.unknown_action", action)
     if not status()["available"]:
         raise PrivilegeError("priv.unavailable", HELPER_PATH)
+    from . import payload
+    if payload.on_node():   # 노드 조회 중의 root 조회: 같은 묶음을 노드 안에서 sudo 로 (Phase 12)
+        from lac import remote
+        body = remote.nested_helper(action, params, timeout=timeout)
+        if not body.get("ok"):
+            code = str(body.get("code", ""))
+            raise PrivilegeError(code if code.startswith(("helper.", "priv.")) else "priv.bad_response",
+                                 str(body.get("detail", ""))[:500])
+        return body
     res = runner.run("sudo", ["-n", HELPER_PATH, action],
                      stdin=json.dumps(params or {}), timeout=timeout, check=False)
     try:

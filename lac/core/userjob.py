@@ -7,8 +7,6 @@
 """
 from __future__ import annotations
 
-import importlib.machinery
-import importlib.util
 import os
 from pathlib import Path
 
@@ -19,10 +17,11 @@ ENGINE_PATH = Path(__file__).resolve().parents[2] / "helper" / "lac-userjob"
 
 
 def _load_engine():
-    loader = importlib.machinery.SourceFileLoader("lac_userjob_engine", str(ENGINE_PATH))
-    spec = importlib.util.spec_from_loader("lac_userjob_engine", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
+    import types
+    from . import payload
+    mod = types.ModuleType("lac_userjob_engine")   # 노드 무설치 실행에서는 묶음 안의 소스 (Phase 12)
+    mod.__file__ = str(ENGINE_PATH)
+    exec(compile(payload.read_text("helper/lac-userjob"), mod.__file__, "exec"), mod.__dict__)
     mod.Error = JobError   # LAC 안에서는 기존 오류 처리(JobError → 번역된 메시지)를 그대로 쓴다
     return mod
 
@@ -39,7 +38,13 @@ def _stat(path: str):
 
 
 def lac_can(reads: list[str] = (), writes: list[str] = ()) -> bool:
-    """lac 이 reads 를 읽고 writes(디렉터리, 없으면 그 상위)에 쓸 수 있는지. 없는 경로는 원래 오류가 나도록 True."""
+    """lac 이 reads 를 읽고 writes(디렉터리, 없으면 그 상위)에 쓸 수 있는지. 없는 경로는 원래 오류가 나도록 True.
+
+    노드를 고른 상태(Phase 12)에서는 늘 False: 노드의 파일은 이 프로세스가 직접 다루지 않고 주인 계정 작업으로만 한다.
+    """
+    from . import context
+    if context.target().remote:
+        return False
     try:
         for p in reads:
             st = _stat(p)
@@ -61,6 +66,13 @@ def lac_can(reads: list[str] = (), writes: list[str] = ()) -> bool:
 
 
 def owner_available() -> bool:
+    """주인 계정 작업을 쓸 수 있는지. 노드는 sudo 가 되어야 하며, 안 되면 (중앙 파일로 대신 실행하지 않도록) 거부한다."""
+    from . import context
+    tgt = context.target()
+    if tgt.remote:
+        if not tgt.writable():
+            raise privilege.PrivilegeError("priv.unavailable", f"{tgt.name}: sudo")
+        return True
     return privilege.status()["available"]
 
 
@@ -79,7 +91,7 @@ def start_owner_job(kind: str, op: str, params: dict, *, label: str, action: str
         return units.follow(unit, job) | {"run_as": user}
 
     return jobs.start(kind, f"{label} [{user}]", run, action=action, target=target,
-                      params={**audit_params, "run_as": user, "unit": unit})
+                      params={**audit_params, "run_as": user, "unit": unit}, remote_ok=True)
 
 
 def owner_list(archive: str) -> dict | None:

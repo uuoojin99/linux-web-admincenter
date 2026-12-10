@@ -240,7 +240,8 @@ def _save(user: str, lines: list[str], expected: str | None, action: str, detail
 
 
 def _current(user: str) -> tuple[list[str], str | None]:
-    tab = overview()["users"].get(user)
+    from lac.core.collect import collect
+    tab = collect("scheduler.overview")["users"].get(user)   # 대상 서버의 계정·crontab (노드면 노드에서)
     if tab is None or tab.get("readonly"):
         raise CronError("scheduler.invalid_user")
     return [l["raw"] for l in tab["lines"]], tab["hash"]

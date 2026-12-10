@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 from lac.core import ops, privilege, units
+from lac.core.collect import collect
 
 UNIT_RE = re.compile(r"^lac-bk-[a-z0-9_-]{1,48}\.service$")
 
@@ -49,7 +50,7 @@ def delete(name: str, delete_archives: bool) -> dict:
 
 def run(name: str) -> dict:
     try:
-        units.list_units("lac-bk-*", UNIT_RE, record_action="backup.job_result")  # 정리 전에 끝난 작업 결과 기록
+        collect("backup.overview")  # 정리 전에 끝난 작업 결과 기록 (대상 서버에서)
     except Exception:  # noqa: BLE001
         pass
     return ops.perform("backup.run", {"name": name}, target=name)

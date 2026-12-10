@@ -29,9 +29,13 @@ window.LAC = (() => {
 
   const chip = (text, kind) => el("span", { class: `chip ${kind}` }, text);
 
+  // 이 화면이 만들어진 서버 (Phase 12): 변경 요청마다 실어 보내, 다른 창에서 서버를 바꿨으면 서버가 거부한다 (409)
+  const pageHost = document.querySelector('meta[name="lac-host"]')?.content || "local";
+  let hostConfirmed = null;   // 되돌릴 수 없는 작업 확인 창에서 입력한 서버 이름 (본문 confirm_host 로 보냄)
+
   async function request(url, opts = {}) {
     const headers = { Accept: "application/json", ...(opts.headers || {}) };
-    if (opts.method && opts.method !== "GET") headers["X-CSRF-Token"] = csrf;
+    if (opts.method && opts.method !== "GET") { headers["X-CSRF-Token"] = csrf; headers["X-LAC-Host"] = pageHost; }
     const r = await fetch(url, { credentials: "same-origin", ...opts, headers });
     if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error(t("error.401")); }
     let body = null;
@@ -46,9 +50,13 @@ window.LAC = (() => {
   }
 
   const getJSON = (url) => request(url);
-  const send = (url, method, data) => request(url, {
-    method, body: JSON.stringify(data ?? {}), headers: { "Content-Type": "application/json" },
-  });
+  const send = (url, method, data) => {
+    if (pageHost !== "local" && data && typeof data === "object" && !Array.isArray(data) && "confirm" in data && !("confirm_host" in data)) {
+      data = { ...data, confirm_host: hostConfirmed };   // 노드의 되돌릴 수 없는 작업: 서버 이름 확인도 함께
+      hostConfirmed = null;
+    }
+    return request(url, { method, body: JSON.stringify(data ?? {}), headers: { "Content-Type": "application/json" } });
+  };
 
   function showError(err) {
     const p = document.getElementById("error");
@@ -111,14 +119,15 @@ window.LAC = (() => {
 
   // ------------------------------------------------------------ 관리자 권한(helper) 사용 가능 여부
   const priv = document.querySelector('meta[name="lac-priv"]')?.content === "1";
-  // 고른 서버 (Phase 10): 노드를 고른 동안은 조회만 - 변경 버튼을 모두 비활성화 (서버도 거부한다)
-  const host = document.querySelector('meta[name="lac-host"]')?.content || "local";
+  // 고른 서버: 노드는 sudo 가 되면 변경 가능 (Phase 12), 아니면 조회 전용 - 변경 버튼을 비활성화 (서버도 거부한다)
+  const host = pageHost;
   const remote = host !== "local";
+  const hostWritable = document.querySelector('meta[name="lac-host-writable"]')?.content === "1";
 
-  // 변경 버튼: helper 가 없거나 노드를 고른 상태면 비활성화하고 이유를 툴팁으로 보여 준다
+  // 변경 버튼: helper 가 없거나 조회 전용 노드면 비활성화하고 이유를 툴팁으로 보여 준다
   function actionButton(label, onClick, { danger = false, needsPriv = true, title = "" } = {}) {
     const b = el("button", { type: "button", class: `btn small-btn${danger ? " danger" : ""}` }, label);
-    if (remote) {
+    if (remote && !hostWritable) {
       b.disabled = true;
       b.title = t("target.read_only", { name: host });
     } else if (needsPriv && !priv) {
@@ -355,7 +364,15 @@ window.LAC = (() => {
   //           value, options:[{value,label}], required, placeholder, help, attrs}]
   // 반환: Promise<값 객체 | null(취소)>
   // live(values, form) → Node|string|Promise: 입력이 바뀔 때마다 대화상자 아래쪽 미리보기 영역을 갱신
-  function form({ title, intro = null, fields, submit = t("common.save"), danger = false, validate = null, live = null }) {
+  // 대상 서버 표시 (Phase 12): 위험 작업 확인 창은 늘, 그 밖의 변경 창은 노드일 때 서버 이름을 크게 보여 준다
+  function serverBadge(danger) {
+    return el("div", { class: `target-server${remote ? " remote" : ""}${danger ? " danger" : ""}`, role: "note" },
+      el("span", { class: "muted small" }, t("common.target_server")),
+      el("b", { class: "target-server-name" }, remote ? host : `local · ${t("hosts.this_server")}`));
+  }
+
+  function form({ title, intro = null, fields, submit = t("common.save"), danger = false, validate = null, live = null,
+                  server = true }) {
     return new Promise((resolve) => {
       const dlg = el("dialog", { class: "form-dialog" });
       const errBox = el("p", { class: "error hidden", role: "alert" });
@@ -414,6 +431,7 @@ window.LAC = (() => {
       const ok = el("button", { type: "submit", class: `btn ${danger ? "danger-solid" : "primary"}` }, submit);
       const cancel = el("button", { type: "button", class: "btn" }, t("common.cancel"));
       const f = el("form", { method: "dialog" }, el("h2", {}, title),
+        server && (danger || remote) ? serverBadge(danger) : null,
         intro ? (intro instanceof Node ? intro : el("p", { class: danger ? "warn-text" : "muted" }, intro)) : null,
         ...rows, live ? el("div", { class: "live-preview", "aria-live": "polite" }) : null,
         errBox, el("div", { class: "dialog-actions" }, cancel, ok));
@@ -465,12 +483,20 @@ window.LAC = (() => {
   }
 
   // 위험한 작업: 대상 이름을 직접 입력해야 진행 (extra: 추가 입력 항목)
-  function confirmTyped({ title, message, expect, submit, extra = [] }) {
+  // 노드에서는 서버 이름도 입력해야 한다 (Phase 12, 서버도 본문 confirm_host 를 확인한다)
+  // server: false - 중앙 자체의 작업(서버 등록 해제 등)이라 대상 서버 확인이 필요 없음
+  function confirmTyped({ title, message, expect, submit, extra = [], server = true }) {
+    const hostField = remote && server ? [{ name: "confirm_host", label: t("common.type_server_to_confirm", { name: host }), required: true,
+                                  attrs: { autocomplete: "off", spellcheck: "false" } }] : [];
     return form({
-      title, intro: message, danger: true, submit: submit || t("common.delete"),
+      title, intro: message, danger: true, submit: submit || t("common.delete"), server,
       fields: [...extra, { name: "confirm", label: t("common.type_to_confirm", { name: expect }), required: true,
-                           attrs: { autocomplete: "off", spellcheck: "false" } }],
-      validate: (v) => (v.confirm === expect ? null : t("common.confirm_mismatch")),
+                           attrs: { autocomplete: "off", spellcheck: "false" } }, ...hostField],
+      validate: (v) => (v.confirm !== expect ? t("common.confirm_mismatch")
+        : remote && server && v.confirm_host !== host ? t("common.server_mismatch") : null),
+    }).then((v) => {
+      if (v && remote && server) hostConfirmed = v.confirm_host;
+      return v;
     });
   }
 
@@ -682,6 +708,6 @@ window.LAC = (() => {
     });
   })();
 
-  return { t, el, chip, getJSON, send, showError, fmt, settings, priv, remote, host, actionButton, toast, act, form,
+  return { t, el, chip, getJSON, send, showError, fmt, settings, priv, remote, host, hostWritable, actionButton, toast, act, form,
            confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText, pickPath };
 })();

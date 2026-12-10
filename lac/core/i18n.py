@@ -11,16 +11,21 @@ import json
 from pathlib import Path
 from typing import Any
 
-from flask import Blueprint, redirect, request
+try:
+    from flask import Blueprint, redirect, request
+except ImportError:  # 노드 무설치 실행(Phase 12): flask 없이 기능만
+    from .noflask import Blueprint, redirect, request
 
 LANGS = ("ko", "en")
 DEFAULT_LANG = "ko"
 COOKIE = "lac_lang"
-_DIR = Path(__file__).resolve().parent.parent / "i18n"
 
-CATALOGS: dict[str, dict[str, Any]] = {
-    lang: json.loads((_DIR / f"{lang}.json").read_text(encoding="utf-8")) for lang in LANGS
-}
+def _catalog(lang: str) -> dict:
+    from . import payload   # 노드 무설치 실행에서는 묶음 안의 파일 (Phase 12)
+    return json.loads(payload.read_text(f"lac/i18n/{lang}.json"))
+
+
+CATALOGS: dict[str, dict[str, Any]] = {lang: _catalog(lang) for lang in LANGS}
 
 bp = Blueprint("i18n", __name__)
 

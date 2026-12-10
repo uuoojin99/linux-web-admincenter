@@ -64,7 +64,7 @@ def api_simulate():
         return ops.bad(str(exc))
     if op == "update":
         return ops.bad("error.400")
-    return jsonify(service.simulate(op, pkgs))
+    return jsonify(collect("packages.simulate", op=op, pkgs=pkgs))
 
 
 @bp.post("/api/packages/jobs")

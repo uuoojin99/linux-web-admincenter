@@ -9,7 +9,7 @@ set_local() 로 정한 값을 쓴다. 감사 기록·작업·언어 선택이 �
 
 대상 서버(target): 조회(collect)·helper 호출이 향하는 서버. 기본은 지금 서버(LocalTarget).
   웹 요청 안에서는 use_target() 으로 그 요청의 대상을 정한다 (Phase 10 에서 서버 선택과 연결).
-노드 모드(node_mode): 노드에서 python3 -m lac.node 로 중앙의 조회를 대신 실행할 때. 감사 기록 등 중앙이 할 일을 하지 않는다.
+노드 모드(node_mode): 노드에서 중앙이 보낸 묶음(lac.remote)이 조회·helper 를 대신 실행할 때. 감사 기록 등 중앙이 할 일을 하지 않는다.
 """
 from __future__ import annotations
 
@@ -20,13 +20,14 @@ DEFAULT_INTERFACE = "web"
 _lock = threading.Lock()
 _local: dict = {"user": None, "interface": None, "source": None, "lang": None, "target": None}
 _node_mode = False
+_thread = threading.local()   # 백그라운드 작업 스레드의 대상 서버 (Phase 12: 노드 작업도 그 노드로)
 
 
 def _in_request() -> bool:
-    try:
-        from flask import has_request_context
-    except ImportError:  # pragma: no cover
+    import sys
+    if "flask" not in sys.modules:   # flask 를 쓰는 웹 서버가 아니면 요청도 없다 (노드 무설치 실행은 flask 를 불러오지 않음)
         return False
+    from flask import has_request_context
     return has_request_context()
 
 
@@ -85,7 +86,15 @@ def target():
         t = g.get("lac_target")
         if t is not None:
             return t
+    t = getattr(_thread, "target", None)
+    if t is not None:
+        return t
     return _local["target"] or LOCAL_TARGET
+
+
+def use_thread_target(t) -> None:
+    """이 스레드(백그라운드 작업)의 대상 서버. 작업을 시작한 요청의 대상을 이어 받는다."""
+    _thread.target = t
 
 
 def use_target(t) -> None:

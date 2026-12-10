@@ -113,8 +113,10 @@ def _register_template_context(app: Flask) -> None:
             "version": VERSION,
             "project_dir": PROJECT_DIR,
             "install_cmd": install_command(),
-            "priv_available": bool(auth.current_user()) and privilege.status()["available"],
-            **(hosts.template_values() if auth.current_user() else {"lac_hosts": [], "lac_host": "local"}),
+            **(hv := hosts.template_values() if auth.current_user() else {"lac_hosts": [], "lac_host": "local"}),
+            # 변경 버튼 사용 가능 여부: 지금 서버는 helper, 노드는 sudo 점검 결과 (Phase 12)
+            "priv_available": bool(auth.current_user()) and (
+                bool(hv.get("lac_host_writable")) if hv.get("lac_host", "local") != "local" else privilege.status()["available"]),
             "priv_outdated": bool(auth.current_user()) and privilege.status().get("outdated", False),
         }
 

@@ -8,6 +8,9 @@
 
 모든 변경은 모듈 service → ops.perform → root helper 경로를 그대로 쓴다(웹과 같음).
 감사 기록 주체는 context.set_local(user, interface="tui", source, lang).
+서버 선택 (Phase 12): H 키로 관리할 서버를 고른다 (context.set_local(target=...)). 제목 줄에 서버 이름을 늘 보이고,
+위험 작업 확인 창 맨 위에 대상 서버를 표시하며, 노드의 되돌릴 수 없는 작업은 서버 이름도 입력해야 한다.
+관리자 권한을 쓸 수 없는 노드는 조회 전용 (변경 키를 누르면 이유를 보여 주고 실행하지 않음).
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from .widgets import Dialogs, Field
 IDLE_TIMEOUT = 15 * 60
 MIN_H, MIN_W = 24, 80
 MENU_W = 17
-RESERVED = set("rvVoO/q?L")  # 공통 키 (모듈 작업 키로 쓰지 않음)
+RESERVED = set("rvVoO/q?LH")  # 공통 키 (모듈 작업 키로 쓰지 않음)
 
 
 class Idle(Exception):
@@ -260,7 +263,11 @@ class App(Dialogs):
     def _render_title(self, w: int) -> None:
         left = f" {self.t('app.name')} TUI  v{VERSION}"
         right = f"{self.user or '-'}@{self.source}  [{self.lang}]  {datetime.now():%H:%M} "
-        self.term.put(0, 0, pad(left, w - width(right)) + right, "title")
+        tgt = context.target()
+        srv = f" [{self.t('tui.server')}: {tgt.name}{'' if not tgt.remote or self.host_writable else ' · ' + self.t('hosts.read_only')}] "
+        self.term.put(0, 0, pad(left, w - width(right) - width(srv)), "title")
+        self.term.put(0, max(0, w - width(right) - width(srv)), srv, "warn" if tgt.remote else "title")
+        self.term.put(0, max(0, w - width(right)), right, "title")
 
     def _render_menu(self, h: int) -> None:
         from lac.modules.registry import MODULES
@@ -453,6 +460,9 @@ class App(Dialogs):
         if k == "L":
             self.toggle_lang()
             return
+        if k == "H":
+            self.select_server()
+            return
         if k in ("?", "F1"):
             self.pager(self.t("tui.help_title"), self.t("tui.help"))
             return
@@ -547,6 +557,10 @@ class App(Dialogs):
     # ---------------------------------------------------------------- 변경 실행
     def change(self, fn, *args, title: str | None = None, reload: bool = True, show: bool = True, **kw):
         """ops.perform 을 거치는 서비스 함수 실행 → 실행된 명령 표시 → 새로 고침."""
+        tgt = context.target()
+        if tgt.remote and not self.host_writable:   # 조회 전용 노드 (관리자 권한 없음)
+            self.message(title or self.t("common.failed"), [self.t("target.read_only", name=tgt.name)], kind="err")
+            return None
         try:
             res = fn(*args, **kw)
         except (Idle, Quit):
@@ -597,6 +611,41 @@ class App(Dialogs):
                 self.open_module(idx, filter_text=qq)
                 return True
         return False
+
+    # ---------------------------------------------------------------- 서버 선택 (Phase 12)
+    host_writable = True
+
+    def select_server(self) -> None:
+        from lac.core import hosts
+        from lac.core.target import TargetError
+        rows = hosts.load()
+        names = ["local"] + [h["name"] for h in rows]
+        items = [f"local · {self.t('hosts.this_server')}"] + [f"{h['name']}  {h['user']}@{h['host']}:{h['port']}" for h in rows]
+        cur = context.target().name
+        i = self.choose(self.t("tui.server_title"), items, notes=[self.t("tui.server_note")],
+                        start=names.index(cur) if cur in names else 0)
+        if i is None:
+            return
+        name = names[i]
+        if name == "local":
+            context.set_local(target=None)
+            self.host_writable = True
+        else:
+            try:
+                tgt = hosts.target(name)
+                tgt.probe()   # 연결·변경 가능 여부 점검 (결과는 tgt.writable() 이 쓴다)
+            except TargetError as exc:
+                self.message(self.t("tui.server_title"), [self.error_text(exc)], kind="err")
+                return
+            context.set_local(target=tgt)
+            self.host_writable = tgt.writable()
+        audit.record("host.select", "success", **context.who(), host="local", target=name)
+        for s in self.screens:   # 다른 서버의 목록이 남지 않도록 모두 다시 읽는다
+            s.loaded = False
+        if self.focus == "main":
+            self.reload(quiet=True)
+        self.notify(self.t("tui.server_selected", name=name) + ("" if self.host_writable else f" ({self.t('hosts.read_only')})"),
+                    "ok" if self.host_writable else "warn")
 
     def toggle_lang(self) -> None:
         self.lang = "en" if self.lang == "ko" else "ko"

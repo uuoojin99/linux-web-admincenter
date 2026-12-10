@@ -172,7 +172,13 @@ def _protected_local(pid: int) -> bool:
 
 
 def send_signal(pid: int, sig: str) -> dict:
-    """자기 계정 프로세스는 직접 신호를 보내고, 그 외는 helper 로 보낸다."""
+    """자기 계정 프로세스는 직접 신호를 보내고, 그 외는 helper 로 보낸다.
+
+    노드를 고른 상태(Phase 12)면 이 서버의 /proc 을 보지 않고 늘 노드 helper 로 보낸다 (helper 가 검증·보호).
+    """
+    from lac.core import context
+    if context.target().remote:
+        return ops.perform("proc.kill", {"pid": pid, "signal": sig}, target=str(pid))
     s = _stat(pid)
     if not s:
         from lac.core.privilege import PrivilegeError

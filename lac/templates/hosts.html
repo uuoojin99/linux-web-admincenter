@@ -16,12 +16,14 @@
     <span class="btn small-btn detail-toggle" aria-hidden="true">
       <span class="when-closed">{{ t('notice.expand') }} ▾</span><span class="when-open">{{ t('notice.collapse') }} ▴</span></span>
   </summary>
+  <p class="small">{{ t('hosts.agentless_note') }}</p>
   <ol class="steps">
-    <li>{{ t('hosts.step_code') }}</li>
-    <li>{{ t('hosts.step_install') }}<pre id="install-cmd" class="mono"></pre><span id="copy-slot"></span></li>
+    <li>{{ t('hosts.step_key') }}<pre id="key-cmd" class="mono"></pre><span id="copy-key"></span></li>
+    <li>{{ t('hosts.step_sudo') }}<pre id="sudo-cmd" class="mono"></pre><span id="copy-sudo"></span></li>
     <li>{{ t('hosts.step_fingerprint') }}<pre class="mono">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre></li>
     <li>{{ t('hosts.step_register') }}</li>
   </ol>
+  <p class="muted small">{{ t('hosts.legacy_steps') }}</p>
   <p class="muted small" id="key-note"></p>
 </details>
 {% endblock %}

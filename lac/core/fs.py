@@ -14,7 +14,10 @@ import os
 import pwd
 import stat
 
-from flask import Blueprint, jsonify, request
+try:
+    from flask import Blueprint, jsonify, request
+except ImportError:  # 노드 무설치 실행(Phase 12): flask 없이 기능만
+    from .noflask import Blueprint, jsonify, request
 
 from . import ops, privilege
 

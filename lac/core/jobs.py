@@ -148,10 +148,16 @@ def _persist() -> None:
 
 
 def start(kind: str, label: str, fn, *, action: str, target: str | None = None, params: dict | None = None,
-          interface: str | None = None) -> Job:
+          interface: str | None = None, remote_ok: bool = False) -> Job:
+    """remote_ok: 이 작업 함수가 대상 서버(노드)를 거쳐 일하는지. 아니면(이 프로세스 파일을 직접 다루는 작업)
+    노드를 고른 상태에서는 시작하지 않는다 - 중앙 파일을 노드 파일로 착각해 바꾸는 사고 방지 (Phase 12)."""
     from . import context
-    user, source, host = context.user(), context.source(), context.host()
+    tgt = context.target()
+    user, source, host = context.user(), context.source(), tgt.name
+    rid = getattr(tgt, "last_rid", None)   # 작업을 시작한 노드 호출의 요청 ID (노드 저널과 짝)
     interface = interface or context.interface()
+    if tgt.remote and not remote_ok:
+        raise JobError("target.local_only", host)
     with _lock:
         _load()
         if sum(1 for j in _jobs.values() if j.state == "running") >= MAX_RUNNING:
@@ -161,6 +167,7 @@ def start(kind: str, label: str, fn, *, action: str, target: str | None = None, 
         _jobs[job.id] = job
 
     def run():
+        context.use_thread_target(tgt)
         try:
             job.result = fn(job)
             job.state = "success"
@@ -171,7 +178,7 @@ def start(kind: str, label: str, fn, *, action: str, target: str | None = None, 
         job.finished = time.time()
         job.write(f"== {job.state}" + (f": {job.code} {job.error or ''}" if job.state == "failed" else ""))
         audit.record(action, "success" if job.state == "success" else "failure", user=user, interface=interface,
-                     source=source, target=target, params=params, host=host,
+                     source=source, target=target, params=params, host=host, rid=rid,
                      message=(f"{job.code}: {job.error}" if job.state == "failed" else f"job {job.id}")[:500])
         with _lock:
             _persist()
@@ -223,7 +230,10 @@ def wait(job_id: str, timeout: float = 30) -> Job | None:
 
 
 # ------------------------------------------------------------------ API
-from flask import Blueprint, jsonify, request  # noqa: E402
+try:
+    from flask import Blueprint, jsonify, request  # noqa: E402
+except ImportError:  # 노드 무설치 실행(Phase 12): flask 없이 기능만
+    from .noflask import Blueprint, jsonify, request  # noqa: E402
 
 bp = Blueprint("jobs", __name__)
 

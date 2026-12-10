@@ -2,7 +2,7 @@
 
 화면·API 가 서버 상태를 읽을 때는 collect("<이름>", 인자...) 를 부른다.
   - 대상이 지금 서버(LocalTarget)면 아래 READS 의 함수를 이 프로세스에서 바로 부른다 (기존과 같음).
-  - 대상이 노드(SSHTarget)면 노드의 같은 LAC 코드가 같은 함수를 부르고(python3 -m lac.node), 결과 JSON 을 받는다.
+  - 대상이 노드(SSHTarget)면 중앙이 보낸 LAC 묶음이 노드에서 같은 함수를 부르고(lac.remote, Phase 12 무설치), 결과 JSON 을 받는다.
     노드 안에서 그 함수가 helper 조회(ops.query)를 하면 그것도 노드의 helper 다.
 
 READS 에 없는 이름은 거부한다 (노드에서 임의 함수를 부를 수 없음). 인자는 키워드만, JSON 값만.
@@ -21,7 +21,7 @@ READS: dict[str, tuple[str, str]] = {
     "users.shells": ("lac.modules.users.service", "shells"),
     "users.detail": ("lac.modules.users.service", "user_detail"),
     "groups.list": ("lac.modules.groups.service", "list_groups"),
-    "groups.login_defs": ("lac.modules.groups", "collectors_login_defs"),
+    "groups.login_defs": ("lac.modules.groups.service", "login_defs"),
     "backup.overview": ("lac.modules.backup.service", "overview"),
     "backup.contents": ("lac.modules.backup.service", "contents"),
     "backup.job_detail": ("lac.modules.backup.service", "job_detail"),
@@ -37,6 +37,7 @@ READS: dict[str, tuple[str, str]] = {
     "packages.upgradable": ("lac.modules.packages.service", "upgradable"),
     "packages.repos": ("lac.modules.packages.service", "repos"),
     "packages.detail": ("lac.modules.packages.service", "detail"),
+    "packages.simulate": ("lac.modules.packages.service", "simulate"),
     "packages.jobs": ("lac.modules.packages.service", "jobs"),
     "packages.job_detail": ("lac.modules.packages.service", "job_detail"),
     "permissions.inspect": ("lac.modules.permissions.service", "inspect"),
@@ -50,6 +51,10 @@ READS: dict[str, tuple[str, str]] = {
     "services.protected": ("lac.modules.services.service", "protected_units"),
     "storage.overview": ("lac.modules.storage.service", "overview"),
     "fs.list": ("lac.core.fs", "list_dir"),
+    "units.journal": ("lac.core.units", "journal"),
+    "integrity.hash_file": ("lac.modules.integrity.service", "hash_here"),
+    "integrity.check_path": ("lac.modules.integrity.service", "check_here"),
+    "integrity.scan": ("lac.modules.integrity.service", "scan_here"),
     "lac.status": ("lac.core.privilege", "status"),
 }
 
@@ -89,6 +94,32 @@ def collect(what: str, /, **params):
     """현재 대상 서버에서 조회한다 (웹 요청 안: 선택한 서버, 그 밖: 지금 서버). 조회 인자에 name 이 있어 위치 전용."""
     from .context import target
     return target().collect(what, params)
+
+
+class Routed:
+    """서비스 모듈 대신 쓰는 얇은 감싸개 (Phase 12, TUI 용).
+    READS 에 있는 함수는 대상이 노드면 collect 로 노드에서 실행하고, 지금 서버면 그대로 부른다.
+    그 밖의 함수(변경: ops.perform 이 이미 대상 서버로 보냄, 순수 계산)는 원래 함수를 그대로 돌려준다.
+    """
+
+    def __init__(self, modname: str):
+        self._mod = importlib.import_module(modname)
+        self._reads = {fn: name for name, (m, fn) in READS.items() if m == modname}
+
+    def __getattr__(self, attr):
+        f = getattr(self._mod, attr)
+        name = self._reads.get(attr)
+        if name is None or not callable(f):
+            return f
+
+        def call(*args, **kw):
+            from .context import target
+            if not target().remote:
+                return f(*args, **kw)
+            import inspect
+            return collect(name, **inspect.signature(f).bind(*args, **kw).arguments)
+        call.__name__ = attr
+        return call
 
 
 # ------------------------------------------------------------------ 오류 직렬화

@@ -96,10 +96,19 @@ class Dialogs:
         self.pager(title, lines, kind=kind, wide=False)
 
     # ---------------------------------------------------------------- 예·아니요
+    def server_lines(self) -> list[str]:
+        """확인 창 맨 위에 넣는 대상 서버 줄 (Phase 12: 엉뚱한 서버를 바꾸는 사고 방지)."""
+        from lac.core import context
+        tgt = context.target()
+        name = tgt.name if tgt.remote else f"local · {self.t('hosts.this_server')}"
+        return [f"▶ {self.t('common.target_server')}: {name}", ""]
+
     @_modal
     def ask_yes(self, title: str, lines, *, danger: bool = False) -> bool:
         if isinstance(lines, str):
             lines = [lines]
+        if danger:
+            lines = self.server_lines() + list(lines)
         while True:
             sh, sw = self.term.size()
             bw = min(sw - 4, max(44, max((width(l) for l in lines), default=0) + 4, width(title) + 8))
@@ -119,12 +128,27 @@ class Dialogs:
     # ---------------------------------------------------------------- 이름 입력 확인
     def confirm_name(self, title: str, lines, expected: str) -> bool:
         """위험한 변경: 대상 이름을 그대로 입력해야 진행."""
+        return self.confirm_form(title, lines, expected) is not None
+
+    def confirm_form(self, title: str, lines, expected: str, fields=()) -> dict | None:
+        """추가 입력 + 이름 입력 확인을 한 양식으로. 맨 위에 대상 서버, 노드면 서버 이름도 입력 (Phase 12)."""
+        from lac.core import context
         if isinstance(lines, str):
             lines = [lines]
-        lines = list(lines) + ["", self.t("tui.type_to_confirm", name=expected)]
-        res = self.form(title, [Field("confirm", self.t("tui.confirm_label"))], notes=lines, danger=True,
-                        validate=lambda v: None if v["confirm"] == expected else self.t("tui.confirm_mismatch"))
-        return res is not None
+        tgt = context.target()
+        lines = self.server_lines() + list(lines) + ["", self.t("tui.type_to_confirm", name=expected)]
+        fs = list(fields) + [Field("confirm", self.t("tui.confirm_label"))]
+        if tgt.remote:
+            lines.append(self.t("common.type_server_to_confirm", name=tgt.name))
+            fs.append(Field("confirm_host", self.t("tui.server")))
+
+        def check(v):
+            if v["confirm"] != expected:
+                return self.t("tui.confirm_mismatch")
+            if tgt.remote and v.get("confirm_host") != tgt.name:
+                return self.t("common.server_mismatch")
+            return None
+        return self.form(title, fs, notes=lines, danger=True, validate=check)
 
     # ---------------------------------------------------------------- 목록 선택
     @_modal

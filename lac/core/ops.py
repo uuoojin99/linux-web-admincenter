@@ -8,11 +8,18 @@
 """
 from __future__ import annotations
 
-from flask import abort, jsonify
+try:
+    from flask import abort, jsonify
+except ImportError:  # 노드 무설치 실행(Phase 12): flask 없이 기능만
+    from .noflask import abort, jsonify
 
 from . import audit, context, privilege
 from .target import TargetError
-from .i18n import t
+
+
+def t(key: str, **kw):
+    from .i18n import t as _t   # 번역 카탈로그는 웹 응답에서만 (노드 묶음에는 넣지 않음, Phase 12)
+    return _t(key, **kw)
 
 
 def perform(action: str, params: dict, *, target: str | None = None, interface: str | None = None,
@@ -20,7 +27,7 @@ def perform(action: str, params: dict, *, target: str | None = None, interface: 
     user, source = user or context.user(), source or context.source()
     interface = interface or context.interface()
     tgt = context.target()
-    rid = lambda: getattr(tgt, "last_rid", None)   # noqa: E731 - 노드 호출의 요청 ID (노드 저널 lac-gateway 와 짝)
+    rid = lambda: getattr(tgt, "last_rid", None)   # noqa: E731 - 노드 호출의 요청 ID (노드 저널 lac-remote 와 짝)
     try:
         res = tgt.helper(action, params, timeout=timeout)
     except TargetError as exc:
@@ -43,7 +50,7 @@ def perform(action: str, params: dict, *, target: str | None = None, interface: 
 def query(action: str, params: dict | None = None) -> dict | None:
     """root 권한이 필요한 조회 (감사 기록 없음). helper 가 없으면 None.
 
-    현재 대상 서버의 helper 를 부른다. 노드에서 조회 함수가 실행될 때(lac.node)는 그 노드가 '지금 서버'다.
+    현재 대상 서버의 helper 를 부른다. 노드에서 조회 함수가 실행될 때(lac.remote)는 그 노드가 '지금 서버'다.
     """
     tgt = context.target()
     if not tgt.remote and not privilege.status()["available"]:

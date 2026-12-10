@@ -5,6 +5,8 @@
 - 디렉터리 스캔 코드는 helper 의 scan_tree() 를 그대로 쓴다 (웹과 helper 결과 형식 동일).
 - 기준선: LAC_HOME/integrity/baselines/<이름>.json, 검사 이력: LAC_HOME/integrity/history.jsonl
   (LAC 데이터 디렉터리에 저장하므로 AIDE 같은 침입 탐지 도구를 대신하지 않는다.)
+- 노드 (Phase 12): 해시·경로 확인·스캔은 노드에서 한다 (조회 등록부 integrity.*, root 이면 노드 helper).
+  기준선·이력은 중앙에 서버별로 둔다: LAC_HOME/integrity/hosts/<서버>/ - 노드가 비교 기준을 바꿀 수 없다.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ import os
 import re
 import time
 
-from lac.core import audit, jobs, ops, privilege
+from lac.core import audit, context, jobs, ops, privilege
 from lac.core.config import lac_home, write_private
 from lac.core.jobs import JobError
 
@@ -28,13 +30,36 @@ def _helper():
     return privilege.helper_module()
 
 
-def _dir():
-    d = lac_home() / "integrity" / "baselines"
+def _base():
+    """이 서버의 기준선·이력 디렉터리 (지금 서버는 예전 위치 그대로, 노드는 서버별)."""
+    host = context.host()
+    d = lac_home() / "integrity" if host == "local" else lac_home() / "integrity" / "hosts" / host
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     return d
 
 
+def _dir():
+    d = _base() / "baselines"
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return d
+
+
+def _remote():
+    return context.target().remote
+
+
+def _root_ok() -> bool:
+    return context.target().writable() if _remote() else privilege.status()["available"]
+
+
 def _check(raw, kind):
+    if _remote():
+        return context.target().collect("integrity.check_path", {"raw": raw, "kind": kind})
+    return check_here(raw, kind)
+
+
+def check_here(raw, kind):
+    """경로 확인 (조회 등록부 integrity.check_path - 노드에서도 실행)."""
     h = _helper()
     try:
         return h._read_path(raw, kind=kind)
@@ -52,7 +77,16 @@ def _algos(v) -> list[str]:
 
 
 def hash_file(raw: str, algorithms=None, *, root: bool = False, expected: str | None = None) -> dict:
-    path = _check(raw, "file")
+    """노드를 고른 상태면 노드에서 계산한다 (root 이면 노드 helper, 감사 기록은 중앙에 서버 이름과 함께)."""
+    if _remote():
+        return context.target().collect("integrity.hash_file", {"raw": raw, "algorithms": algorithms, "root": root,
+                                                                 "expected": expected}, timeout=700)
+    return hash_here(raw, algorithms, root=root, expected=expected)
+
+
+def hash_here(raw: str, algorithms=None, *, root: bool = False, expected: str | None = None) -> dict:
+    """이 서버에서 해시 (조회 등록부 integrity.hash_file - 노드에서도 실행)."""
+    path = check_here(raw, "file")
     algos = _algos(algorithms)
     exp = None
     if expected:
@@ -85,7 +119,23 @@ def compare_files(a: str, b: str, algorithm="sha256", *, root=False) -> dict:
 
 
 # ------------------------------------------------------------------ 기준선
+class _NoJob:
+    def write(self, line):
+        pass
+
+
+def scan_here(path: str, algorithm: str, root: bool = False) -> dict:
+    """디렉터리 스캔 (조회 등록부 integrity.scan - 노드에서 실행, 진행 로그 없음)."""
+    if algorithm not in ALGOS or not isinstance(root, bool):
+        raise JobError("integrity.invalid_algorithm")
+    return _scan(check_here(path, "dir"), algorithm, root, _NoJob())
+
+
 def _scan(path: str, algo: str, root: bool, job) -> dict:
+    if _remote():
+        # 노드에서 스캔한다. 한 번의 SSH 호출이라 연결이 끊기면 실패한다 (읽기 전용이라 다시 실행하면 된다)
+        job.write(f"scan on {context.host()} ({'root' if root else 'user'}) {algo} {path}")
+        return context.target().collect("integrity.scan", {"path": path, "algorithm": algo, "root": root}, timeout=3700)
     if root:
         job.write(f"helper integrity.tree {algo} {path}")
         r = ops.perform("integrity.tree", {"path": path, "algorithm": algo}, target=path, timeout=3600)
@@ -126,7 +176,7 @@ def create_baseline(name: str, raw_path: str, algorithm="sha256", *, root=False,
     path = _check(raw_path, "dir")
     if algorithm not in ALGOS:
         raise JobError("integrity.invalid_algorithm")
-    if root and not privilege.status()["available"]:
+    if root and not _root_ok():
         raise JobError("integrity.needs_helper")
 
     def run(job):
@@ -139,7 +189,7 @@ def create_baseline(name: str, raw_path: str, algorithm="sha256", *, root=False,
         return {"name": name, "count": b["count"], "unreadable": b["unreadable"], "truncated": b["truncated"]}
 
     return jobs.start("integrity", f"baseline {name} ({path})", run, action="integrity.baseline",
-                      target=path, params={"name": name, "algorithm": algorithm, "root": bool(root)})
+                      target=path, params={"name": name, "algorithm": algorithm, "root": bool(root)}, remote_ok=True)
 
 
 def diff(old: dict, new: dict) -> dict:
@@ -166,12 +216,12 @@ def diff(old: dict, new: dict) -> dict:
 
 
 def _history_path():
-    return lac_home() / "integrity" / "history.jsonl"
+    return _base() / "history.jsonl"
 
 
 def check(name: str) -> jobs.Job:
     b = _load(name)
-    if b["root"] and not privilege.status()["available"]:
+    if b["root"] and not _root_ok():
         raise JobError("integrity.needs_helper")
 
     def run(job):
@@ -190,7 +240,7 @@ def check(name: str) -> jobs.Job:
         return {"baseline": name, "counts": d["counts"], "total": entry["total"], "changes": d["changes"][:DETAIL_LIMIT]}
 
     return jobs.start("integrity", f"check {name} ({b['path']})", run, action="integrity.check", target=b["path"],
-                      params={"name": name})
+                      params={"name": name}, remote_ok=True)
 
 
 def delete_baseline(name: str) -> None:

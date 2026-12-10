@@ -112,7 +112,7 @@
       ["audit.col.module", modName(e.module)], ["audit.col.action", e.action], ["audit.col.target", e.target || "-"],
       ["audit.d.host", e.host || "local"],
     ];
-    if (e.rid) kv.push(["audit.d.rid", e.rid]);   // 노드 저널: journalctl -t lac-gateway | grep rid=<값>
+    if (e.rid) kv.push(["audit.d.rid", e.rid]);   // 노드 저널: journalctl -t lac-remote | grep rid=<값>
     const dl = $("#entry-kv");
     dl.replaceChildren();
     for (const [k, v] of kv) dl.append(el("dt", {}, t(k)), el("dd", { class: k === "audit.col.action" ? "mono" : "" }, v ?? "-"));

@@ -15,6 +15,7 @@ import re
 
 from lac.core import audit, ops, runner
 from lac.core.config import lac_home, write_private
+from lac.core.collect import collect
 from lac.core.privilege import helper_module
 
 PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,99}(:[a-z0-9]+)?$")
@@ -151,7 +152,7 @@ def simulate(op: str, pkgs: list[str]) -> dict:
 def start_job(op: str, pkgs: list[str]) -> dict:
     target = f"{op} {' '.join(pkgs)}".strip()
     try:
-        jobs()  # 새 작업을 시작하면 helper 가 끝난 작업을 정리하므로, 그 전에 결과를 감사 로그에 남긴다
+        collect("packages.jobs")  # 새 작업을 시작하면 helper 가 끝난 작업을 정리하므로, 그 전에 결과를 감사 로그에 남긴다 (대상 서버에서)
     except Exception:  # noqa: BLE001 - 기록 실패가 작업 시작을 막지는 않는다
         pass
     return ops.perform("pkg.job", {"op": op, "packages": pkgs}, target=target)

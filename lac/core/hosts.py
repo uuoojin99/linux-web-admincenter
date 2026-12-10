@@ -9,7 +9,11 @@
 등록 순서: 주소 입력 → ssh-keyscan 으로 호스트 키 지문 표시 → 사용자가 노드에서 확인한 지문과 같다고 확인 →
   저장할 때 다시 스캔해서 같은 키가 아직 나오는지 확인 → known_hosts 갱신 → 연결 시험(version).
 서버 선택: 세션에 이름을 저장하고 요청마다 그 서버를 대상(context.use_target)으로 정한다.
-Phase 10 에서는 노드는 조회만: 노드를 고른 상태의 변경 요청(POST 등)은 서버 화면 기능 말고는 모두 거부한다.
+노드 변경 (Phase 12): 노드를 고른 상태의 변경 요청(POST 등)은
+  1) 화면이 그 요청을 만든 서버 이름(머리글 X-LAC-Host)이 지금 고른 서버와 같아야 한다 (다른 탭에서 서버를 바꾼 뒤
+     옛 화면의 버튼이 엉뚱한 서버를 바꾸는 사고 방지 → 409 target.host_mismatch). 지금 서버도 머리글이 오면 확인한다.
+  2) 노드가 sudo 가능(점검 결과)해야 한다. 아니면 조회 전용 (403 target.read_only).
+  3) 이름을 입력해 확인하는 되돌릴 수 없는 작업(본문 confirm)은 서버 이름도 입력해야 한다 (본문 confirm_host).
 """
 from __future__ import annotations
 
@@ -36,8 +40,14 @@ KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa
 KEY_RE = re.compile(r"^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|ssh-rsa) [A-Za-z0-9+/]{40,1200}={0,2}$")
 MAX_HOSTS = 50
 SESSION_KEY = "lac_host"
-# 노드를 고른 상태에서도 허용하는 변경 요청 (서버 화면 자체, 로그아웃, 언어)
-REMOTE_ALLOWED = {"hosts.api_select", "hosts.api_open", "hosts.api_add", "hosts.api_remove", "hosts.api_scan", "auth.logout", "i18n.set_lang"}
+# 노드를 고른 상태에서도 그대로 허용하는 요청 - 중앙 자체의 기능 (서버 화면, 로그아웃, 언어, 작업 이력 정리)
+REMOTE_ALLOWED = {"hosts.api_select", "hosts.api_open", "hosts.api_add", "hosts.api_remove", "hosts.api_scan", "hosts.api_update",
+                  "auth.logout",
+                  "i18n.set_lang", "audit.api_clear_jobs"}
+# 노드를 바꾸지 않는 POST (해시 계산·비교, 무결성 기준선은 중앙 데이터) - 조회 전용 노드에서도 허용
+REMOTE_READ_POSTS = {"integrity.api_hash", "integrity.api_compare", "integrity.api_baseline_create", "integrity.api_check",
+                     "integrity.api_delete", "packages.api_simulate"}
+HOST_HEADER = "X-LAC-Host"
 _lock = threading.Lock()
 
 
@@ -147,7 +157,8 @@ def target(name: str) -> SSHTarget:
     if not h:
         raise TargetError("target.unknown_host", name)
     return SSHTarget(h["name"], h["host"], port=h["port"], user=h["user"], key=str(key_path()),
-                     known_hosts=str(known_hosts_path()), control_dir=str(control_dir()), precheck=_precheck)
+                     known_hosts=str(known_hosts_path()), control_dir=str(control_dir()), precheck=_precheck,
+                     protected_users=h.get("protected_users") or [])
 
 
 # ------------------------------------------------------------------ 등록·삭제
@@ -181,12 +192,37 @@ def scan(host, port=22) -> list[dict]:
     return keys
 
 
+USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+MAX_PROTECTED = 20
+
+
+def protected_list(v) -> list[str]:
+    """보호 계정 입력 (목록 또는 쉼표·공백으로 나눈 문자열) → 계정 이름 목록. 노드 helper 가 잠금·삭제·수정하지 않는다."""
+    if v is None or v == "":
+        return []
+    items = v if isinstance(v, list) else re.split(r"[\s,]+", str(v))
+    out = []
+    for x in items:
+        x = str(x).strip()
+        if not x:
+            continue
+        if not USER_RE.match(x):
+            raise TargetError("target.invalid_user", x[:40])
+        if x not in out:
+            out.append(x)
+    if len(out) > MAX_PROTECTED:
+        raise TargetError("target.invalid_user", f"> {MAX_PROTECTED}")
+    return out
+
+
 def add(d: dict) -> dict:
-    name, user = d.get("name"), d.get("user") or "lac"
+    """노드 등록 (Phase 12: 노드에는 LAC 를 설치하지 않는다 - 관리자 계정의 SSH 키 접속과 python3 만 있으면 된다)."""
+    name, user = d.get("name"), d.get("user")
     if not isinstance(name, str) or not NAME_RE.match(name) or name == LOCAL:
         raise TargetError("target.invalid_name", str(name)[:40])
-    if not isinstance(user, str) or not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", user):
+    if not isinstance(user, str) or not USER_RE.match(user) or user == "root":
         raise TargetError("target.invalid_user", str(user)[:40])
+    protected = protected_list(d.get("protected_users"))
     host, port = _check_addr(d.get("host"), d.get("port"))
     key = d.get("key")
     if not isinstance(key, str) or not KEY_RE.match(key.strip()):
@@ -207,11 +243,30 @@ def add(d: dict) -> dict:
         if len(rows) >= MAX_HOSTS:
             raise TargetError("target.too_many", str(MAX_HOSTS))
         entry = {"name": name, "host": host, "port": port, "user": user, "key": key, "fingerprint": fingerprint(key),
-                 "note": note, "added": datetime.now().astimezone().isoformat(timespec="seconds")}
+                 "protected_users": protected, "note": note,
+                 "added": datetime.now().astimezone().isoformat(timespec="seconds")}
         _save(rows + [entry])
     audit.record("host.add", "success", **context.who(), host=LOCAL, target=name,
-                 params={"host": host, "port": port, "user": user, "fingerprint": entry["fingerprint"]})
+                 params={"host": host, "port": port, "user": user, "fingerprint": entry["fingerprint"],
+                         "protected_users": protected})
     return entry
+
+
+def update(name: str, d: dict) -> dict:
+    """등록 정보 중 노드별 설정(보호 계정·메모)만 고친다. 주소·계정·호스트 키는 해제 후 다시 등록."""
+    with _lock:
+        rows = load()
+        h = next((x for x in rows if x["name"] == name), None)
+        if not h:
+            raise TargetError("target.unknown_host", name)
+        changed = {}
+        if "protected_users" in d:
+            h["protected_users"] = changed["protected_users"] = protected_list(d.get("protected_users"))
+        if "note" in d:
+            h["note"] = changed["note"] = str(d.get("note") or "")[:100]
+        _save(rows)
+    audit.record("host.update", "success", **context.who(), host=LOCAL, target=name, params=changed)
+    return h
 
 
 def remove(name: str) -> None:
@@ -223,45 +278,16 @@ def remove(name: str) -> None:
     audit.record("host.remove", "success", **context.who(), host=LOCAL, target=name)
 
 
-# ------------------------------------------------------------------ 버전·상태
-def code_digest(root: str | Path) -> str:
-    """LAC 코드 요약값 - helper/lac-gateway 의 code_digest 와 같은 방법이어야 한다 (테스트가 확인)."""
-    root = str(root)
-    h = hashlib.sha256()
-    files = [os.path.join(root, "collectors.py")]   # 노드 동작에 쓰이는 코드만 (화면·TUI 제외, Phase 11)
-    for d, dirs, names in os.walk(os.path.join(root, "lac")):
-        dirs[:] = sorted(x for x in dirs if x not in ("__pycache__", "static", "templates", "tui"))
-        files += [os.path.join(d, n) for n in names if n.endswith((".py", ".json"))]
-    for p in sorted(files):
-        try:
-            with open(p, "rb") as f:
-                data = f.read()
-        except OSError:
-            continue
-        h.update(os.path.relpath(p, root).encode() + b"\0" + hashlib.sha256(data).digest())
-    return h.hexdigest()
-
-
-def _sha(path: Path) -> str | None:
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
-_local_cache: tuple[float, dict] | None = None
-
-
+# ------------------------------------------------------------------ 상태
 def local_versions() -> dict:
-    """중앙(이 프로세스)의 코드·helper 파일 요약값 - 노드 설치본과 비교용 (60초 캐시)."""
-    global _local_cache
-    if _local_cache and time.monotonic() - _local_cache[0] < 60:
-        return _local_cache[1]
-    root = Path(__file__).resolve().parents[2]
-    v = {"version": VERSION, "code": code_digest(root), "helper": _sha(root / "helper" / "lac-helper"),
-         "userjob": _sha(root / "helper" / "lac-userjob"), "gateway": _sha(root / "helper" / "lac-gateway")}
-    _local_cache = (time.monotonic(), v)
-    return v
+    """중앙(이 프로세스)의 LAC 버전과 노드로 보내는 묶음의 해시 (Phase 12: 노드는 늘 이 묶음을 실행한다)."""
+    from . import payload
+    return {"version": VERSION, "payload": payload.build()[1]}
+
+
+def legacy(h: dict) -> bool:
+    """옛 방식(노드에 LAC 설치, 강제 명령 lac-gateway)으로 등록한 항목인지 - 접속 계정이 lac 이면 이전 안내."""
+    return h.get("user") == "lac"
 
 
 def status(name: str) -> dict:
@@ -270,12 +296,10 @@ def status(name: str) -> dict:
     tgt = target(name)
     out = {"name": name, "reachable": False}
     try:
-        ver = tgt.version()
+        ver = tgt.probe()
     except TargetError as exc:
-        return {**out, "code": exc.code, "error": exc.detail, "health": health(name)}
-    mine = local_versions()
-    out.update(reachable=True, versions=ver,
-               same={k: ver.get(k) == mine.get(k) for k in ("code", "helper", "userjob", "gateway")})
+        return {**out, "code": exc.code, "error": exc.detail, "health": health(name), "legacy": legacy(get(name) or {})}
+    out.update(reachable=True, probe=ver, writable=bool(ver.get("sudo")))
     try:
         m = tgt.collect("dashboard.metrics", {})
         info = tgt.collect("dashboard.system_info", {})
@@ -305,7 +329,7 @@ def _summary(m: dict, info: dict, st: dict) -> dict:
 def local_status() -> dict:
     from lac.modules.dashboard import service as dash
     from . import privilege
-    return {"name": LOCAL, "reachable": True, "versions": local_versions(),
+    return {"name": LOCAL, "reachable": True, "versions": local_versions(), "writable": privilege.status()["available"],
             "summary": _summary(dash.metrics(), dash.system_info(), privilege.status())}
 
 
@@ -319,16 +343,31 @@ def apply_selection():
     """app.before_request (auth.guard 다음): 세션에서 고른 서버를 이 요청의 대상으로. 노드는 조회만."""
     if request.endpoint is None or request.endpoint == "static":
         return None
+    from .i18n import t
     name = session.get(SESSION_KEY)
+    if name and not get(name):
+        session.pop(SESSION_KEY, None)
+        name = None
+    change = request.method not in ("GET", "HEAD", "OPTIONS") and request.endpoint not in REMOTE_ALLOWED
+    sent = request.headers.get(HOST_HEADER)
+    if change and sent is not None and sent != (name or LOCAL):
+        return jsonify(error=t("target.host_mismatch", sent=sent[:40], name=name or LOCAL),
+                       code="target.host_mismatch"), 409
     if not name:
         return None
-    if not get(name):
-        session.pop(SESSION_KEY, None)
+    tgt = target(name)
+    context.use_target(tgt)
+    if not change:
         return None
-    context.use_target(target(name))
-    if request.method not in ("GET", "HEAD", "OPTIONS") and request.endpoint not in REMOTE_ALLOWED:
-        from .i18n import t
+    if sent is None:   # 노드 변경은 화면이 보낸 서버 이름이 꼭 있어야 한다
+        return jsonify(error=t("target.host_mismatch", sent="-", name=name), code="target.host_mismatch"), 409
+    if request.endpoint in REMOTE_READ_POSTS:
+        return None
+    if not tgt.writable():
         return jsonify(error=t("target.read_only", name=name), code="target.read_only"), 403
+    body = request.get_json(silent=True)
+    if isinstance(body, dict) and "confirm" in body and body.get("confirm_host") != name:
+        return jsonify(error=t("target.confirm_host", name=name), code="target.confirm_host"), 400
     return None
 
 
@@ -337,7 +376,14 @@ def template_values() -> dict:
         rows = load()
     except Exception:   # noqa: BLE001
         rows = []
-    return {"lac_hosts": [h["name"] for h in rows], "lac_host": current_name() if rows else LOCAL}
+    cur = current_name() if rows else LOCAL
+    writable = None
+    if cur != LOCAL:
+        try:
+            writable = context.target().writable() if context.target().name == cur else target(cur).writable()
+        except TargetError:
+            writable = False
+    return {"lac_hosts": [h["name"] for h in rows], "lac_host": cur, "lac_host_writable": writable}
 
 
 # ------------------------------------------------------------------ 라우트
@@ -361,7 +407,8 @@ def api_open():
 
 @bp.get("/api/hosts")
 def api_list():
-    return jsonify(hosts=[{k: h[k] for k in ("name", "host", "port", "user", "fingerprint", "note", "added")} for h in load()],
+    return jsonify(hosts=[{**{k: h.get(k) for k in ("name", "host", "port", "user", "fingerprint", "note", "added")},
+                           "protected_users": h.get("protected_users") or [], "legacy": legacy(h)} for h in load()],
                    current=current_name(), public_key=public_key(), key_path=str(key_path()),
                    central=local_versions(), key_problems=key_check() if load() else [])
 
@@ -384,11 +431,16 @@ def api_scan():
 def api_add():
     entry = add(ops.json_body())
     try:
-        ver = target(entry["name"]).version()
-        test = {"ok": True, "versions": ver}
+        test = {"ok": True, "probe": target(entry["name"]).probe()}
     except TargetError as exc:
         test = {"ok": False, "code": exc.code, "error": exc.detail}
     return jsonify(ok=True, host=entry["name"], test=test), 201
+
+
+@bp.patch("/api/hosts/<name>")
+def api_update(name: str):
+    h = update(name, ops.json_body())
+    return jsonify(ok=True, host=name, protected_users=h.get("protected_users") or [])
 
 
 @bp.delete("/api/hosts/<name>")

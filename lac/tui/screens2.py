@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from lac.core import audit, context, jobs
+from lac.core.collect import Routed
 
 from . import fmt
 from .app import Action, Col, Screen, View
@@ -34,7 +35,7 @@ def work_dir() -> Path:
 
 # ================================================================== Storage
 def storage():
-    from lac.modules.storage import service as ss
+    ss = Routed("lac.modules.storage.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def mount(app, r):
         d = app.scr.data or {}
@@ -77,7 +78,7 @@ def storage():
 
 # ================================================================== Encryption
 def encryption():
-    from lac.modules.encryption import service as es
+    es = Routed("lac.modules.encryption.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def fetch(app):
         return {**es.overview(), "jobs": jobs.recent("encryption")}
@@ -140,7 +141,7 @@ def _lac_poll(job_id):
 
 # ================================================================== Compression
 def compression():
-    from lac.modules.compression import service as cs
+    cs = Routed("lac.modules.compression.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def create(app, _):
         v = app.form(app.t("tui.a.compress"), [
@@ -187,7 +188,7 @@ BACKUP_FORMATS = ("tar.gz", "tar.xz", "tar.zst")
 
 
 def backup():
-    from lac.modules.backup import service as bs
+    bs = Routed("lac.modules.backup.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def header(app, d):
         return [] if d.get("available") else [app.t("tui.needs_helper")]
@@ -281,7 +282,7 @@ def backup():
 
 # ================================================================== Integrity
 def integrity():
-    from lac.modules.integrity import service as ig
+    ig = Routed("lac.modules.integrity.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def fetch(app):
         return {"baselines": ig.baselines(), "history": ig.history(), "jobs": jobs.recent("integrity")}

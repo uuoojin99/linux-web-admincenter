@@ -10,6 +10,7 @@ import getpass
 import os
 
 from lac.core import jobs
+from lac.core.collect import Routed
 
 from . import fmt
 from .app import Action, Col, Screen, View
@@ -22,11 +23,8 @@ def yn(app, v) -> str:
 
 
 def confirm_form(app, title, notes, expected, fields=()):
-    """추가 입력 + 이름 입력 확인을 한 양식으로. 값 dict 또는 None."""
-    fs = list(fields) + [Field("confirm", app.t("tui.confirm_label"))]
-    notes = list(notes) + ["", app.t("tui.type_to_confirm", name=expected)]
-    return app.form(title, fs, notes=notes, danger=True,
-                    validate=lambda v: None if v["confirm"] == expected else app.t("tui.confirm_mismatch"))
+    """추가 입력 + 이름 입력 확인을 한 양식으로. 값 dict 또는 None (대상 서버 표시·노드 서버 이름 확인 포함)."""
+    return app.confirm_form(title, notes, expected, fields)
 
 
 def lac_job_poll(job_id):
@@ -79,7 +77,7 @@ def text_job_rows():
 
 # ================================================================== Dashboard
 def dashboard():
-    from lac.modules.dashboard import service as ds
+    ds = Routed("lac.modules.dashboard.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def load(app, _):
         from .term import pad
@@ -112,8 +110,8 @@ def dashboard():
         lines += ["", app.t("tui.d.services")]
         for s in m.get("services") or []:
             lines.append(f"  {pad(s.get('unit', ''), 28)} {s.get('active', '')}/{s.get('sub', '')}")
-        from lac.core import privilege
-        p = privilege.status()
+        from lac.core.collect import collect
+        p = collect("lac.status")   # 대상 서버의 helper 상태 (노드: 관리자 권한 가능 여부)
         lines += ["", f"root helper: {app.t('tui.d.helper_ok') if p.get('available') else app.t('tui.d.helper_missing')}"
                       + (f" ({app.t('tui.d.helper_outdated')})" if p.get("outdated") else "")]
         return lines
@@ -123,7 +121,7 @@ def dashboard():
 
 # ================================================================== Users
 def users():
-    from lac.modules.users import service as us
+    us = Routed("lac.modules.users.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def load(app, _):
         rows = us.list_users()
@@ -225,7 +223,7 @@ def _with(choices, value):
 
 # ================================================================== Groups
 def groups():
-    from lac.modules.groups import service as gs
+    gs = Routed("lac.modules.groups.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def load(app, _):
         return gs.list_groups()
@@ -274,7 +272,7 @@ def groups():
 
 # ================================================================== Permissions
 def permissions():
-    from lac.modules.permissions import service as ps
+    ps = Routed("lac.modules.permissions.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def fetch(app):
         return ps.inspect(getattr(app, "perm_path", "/home"))
@@ -368,7 +366,7 @@ def _confirm_recursive(app, r, recursive) -> bool:
 
 # ================================================================== Network (조회만)
 def network():
-    from lac.modules.network import service as ns
+    ns = Routed("lac.modules.network.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def ifaces(app, d):
         return d["interfaces"]
@@ -400,7 +398,7 @@ def network():
 
 # ================================================================== Firewall
 def firewall():
-    from lac.modules.firewall import service as fs
+    fs = Routed("lac.modules.firewall.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def header(app, d):
         if not d.get("available"):
@@ -445,7 +443,7 @@ def firewall():
 
 # ================================================================== Processes
 def processes():
-    from lac.modules.processes import service as ps
+    ps = Routed("lac.modules.processes.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def load(app, _):
         return ps.list_processes()["processes"]
@@ -480,7 +478,7 @@ def processes():
 
 # ================================================================== Services
 def services():
-    from lac.modules.services import service as ss
+    ss = Routed("lac.modules.services.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def op(name, danger):
         def fn(app, s):
@@ -510,7 +508,7 @@ PRIO = ("emerg", "alert", "crit", "err", "warning", "notice", "info", "debug")
 
 
 def logs():
-    from lac.modules.logs import service as ls
+    ls = Routed("lac.modules.logs.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
     holder = {}
 
     def fetch(app):
@@ -565,7 +563,7 @@ def logs():
 
 # ================================================================== Packages
 def packages():
-    from lac.modules.packages import service as pk
+    pk = Routed("lac.modules.packages.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def run_op(app, op, pkgs):
         if op != "update":
@@ -652,7 +650,7 @@ def packages():
 
 # ================================================================== Scheduler
 def scheduler():
-    from lac.modules.scheduler import service as cs
+    cs = Routed("lac.modules.scheduler.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
 
     def entries(app, d):
         rows = []
@@ -745,7 +743,7 @@ def scheduler():
 
 
 def _preview(app, sched) -> bool:
-    from lac.modules.scheduler import service as cs
+    cs = Routed("lac.modules.scheduler.service")   # 노드를 고르면 조회는 노드에서 (Phase 12)
     nxt = cs.next_runs(sched.strip(), 5)
     return app.ask_yes(app.t("tui.f.schedule"), [app.t("tui.cron_next"), *nxt, "", app.t("tui.continue_q")])
 

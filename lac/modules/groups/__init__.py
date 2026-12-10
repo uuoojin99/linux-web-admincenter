@@ -26,23 +26,6 @@ def api_meta():
     return jsonify(gid_min=defs[0], gid_max=defs[1])
 
 
-def collectors_login_defs():
-    import re
-    lo, hi = 1000, 60000
-    try:
-        with open("/etc/login.defs", encoding="utf-8", errors="replace") as f:
-            for line in f:
-                m = re.match(r"^\s*(GID_MIN|GID_MAX)\s+(\d+)", line)
-                if m:
-                    if m.group(1) == "GID_MIN":
-                        lo = int(m.group(2))
-                    else:
-                        hi = int(m.group(2))
-    except OSError:
-        pass
-    return lo, hi
-
-
 @bp.post("/api/groups")
 def api_create():
     d = ops.json_body()

@@ -478,3 +478,11 @@ ol.steps pre { white-space: pre-wrap; word-break: break-all; margin: .35rem 0; }
 
 .key-alert { border-left-color: var(--danger); margin-bottom: .75rem; }
 .key-alert ul { margin: .4rem 0; }
+
+/* 대상 서버 표시 (Phase 12): 확인 창 위쪽에 크게 - 엉뚱한 서버를 바꾸는 사고 방지 */
+.target-server { display: flex; align-items: baseline; gap: .6rem; padding: .55rem .8rem; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--card); }
+.target-server-name { font-size: 1.45rem; letter-spacing: .01em; overflow-wrap: anywhere; }
+.target-server.remote { border-width: 2px; border-color: var(--supp); }
+.target-server.remote.danger { border-color: var(--danger); }
+.target-server.remote .target-server-name { color: var(--danger); }

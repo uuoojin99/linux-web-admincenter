@@ -12,7 +12,7 @@
 #       Phase 11: 실행할 때마다 키·known_hosts·hosts.json 소유자(lac)와 권한(0600)을 바로잡는다.
 #
 # 키 교체: sudo sh deploy/install-service.sh --rotate-key
-#   지금 키를 ssh/retired/ 로 옮기고 새 키를 만든다. 그 뒤 노드마다 새 공개키로 install-node.sh 를 다시 실행하면
+#   지금 키를 ssh/retired/ 로 옮기고 새 키를 만든다. 그 뒤 노드마다 관리자 계정의 authorized_keys 에서 옛 키 줄을 새 공개키로 바꾸면
 #   노드의 authorized_keys 가 새 키 하나로 바뀌어 옛 키는 더 이상 접속할 수 없다 (그 사이 노드는 '연결 안 됨').
 #
 # 다시 실행해도 된다 (코드 갱신용). 기존 /var/lib/lac 데이터는 덮어쓰지 않는다.
@@ -118,7 +118,7 @@ if [ "$ROTATE" = 1 ] && [ -f "$DATA/ssh/id_ed25519" ]; then
     mv "$DATA/ssh/id_ed25519" "$DATA/ssh/retired/id_ed25519.$STAMP"
     mv "$DATA/ssh/id_ed25519.pub" "$DATA/ssh/retired/id_ed25519.$STAMP.pub" 2>/dev/null || true
     rm -f "$DATA/ssh/cm/"* 2>/dev/null || true
-    echo "옛 키를 $DATA/ssh/retired/ 로 옮겼습니다 (root 전용). 노드마다 새 공개키로 install-node.sh 를 다시 실행하세요."
+    echo "옛 키를 $DATA/ssh/retired/ 로 옮겼습니다 (root 전용). 노드마다 관리자 계정의 ~/.ssh/authorized_keys 에서 옛 키 줄을 새 공개키(서버 화면의 노드 준비)로 바꾸세요."
 fi
 if [ ! -f "$DATA/ssh/id_ed25519" ]; then
     sudo -u "$ACCOUNT" /usr/bin/ssh-keygen -q -t ed25519 -N "" -C "lac-central@$(hostname)" -f "$DATA/ssh/id_ed25519"

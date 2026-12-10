@@ -1,16 +1,12 @@
-"""Phase 10 테스트 - 노드 게이트웨이(lac-gateway), 서버 목록·등록·호스트 키, 서버 선택(노드는 조회만), 설치 스크립트.
+"""Phase 10~12 테스트 - 서버 목록·등록·호스트 키, 서버 선택(노드 조회·변경 규칙), 배포 스크립트.
 
 시스템을 바꾸지 않는다: 게이트웨이는 모듈로 불러 exec 를 가짜로 바꾸고, ssh·ssh-keyscan 은 가짜로 바꾼다.
 """
-import importlib.machinery
-import importlib.util
-import io
 import json
 import os
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -20,17 +16,6 @@ from test_target import FakeNode, remote_cmd
 from lac.core import audit, context, hosts, runner, search
 from lac.core import target as target_mod
 from lac.core.target import TargetError
-
-GATEWAY = ROOT / "helper" / "lac-gateway"
-
-
-def load_gateway():
-    loader = importlib.machinery.SourceFileLoader("lac_gateway_test", str(GATEWAY))
-    spec = importlib.util.spec_from_loader("lac_gateway_test", loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
-
 
 def keygen(d):
     path = os.path.join(d, "k")
@@ -46,107 +31,6 @@ def make_key():
     k.write_text("test key\n")
     os.chmod(k, 0o600)
     return k
-
-
-class GatewayTest(unittest.TestCase):
-    def setUp(self):
-        self.gw = load_gateway()
-
-    def run_gw(self, cmd):
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": cmd}), mock.patch.object(self.gw.os, "execve") as ex, \
-                mock.patch.object(self.gw.os, "chdir"), mock.patch.object(self.gw, "log") as log, \
-                mock.patch.object(self.gw.os, "geteuid", return_value=999), redirect_stdout(out):
-            rc = self.gw.main()
-        return rc, ex, out.getvalue(), log
-
-    def test_collect_and_helper_exec(self):
-        rc, ex, _, _ = self.run_gw("collect users.list")
-        path, argv, env = ex.call_args.args
-        self.assertEqual(path, "/usr/bin/python3")
-        self.assertEqual(argv[-2:], ["collect", "users.list"])
-        self.assertIn("-I", argv)
-        self.assertEqual(env["LAC_HOME"], "/var/lib/lac")
-        self.assertNotIn("SSH_ORIGINAL_COMMAND", env)
-        rc, ex, _, log = self.run_gw("helper user.create")
-        self.assertEqual(ex.call_args.args[1], ["/usr/bin/sudo", "-n", "/usr/local/libexec/lac/lac-helper", "user.create"])
-        self.assertIn("helper user.create", log.call_args.args[0])
-
-    def test_refuses_everything_else(self):
-        for cmd in ("", "bash", "sh -c id", "collect", "collect ../../x", "collect users.list; id", "collect users.list x",
-                    "helper user.create && id", "helper $(id)", "scp -t /tmp", "version x", "collect USERS.list",
-                    "collect a.b\nid", "rsync --server"):
-            rc, ex, out, log = self.run_gw(cmd)
-            self.assertEqual(rc, 1, cmd)
-            ex.assert_not_called()
-            self.assertEqual(json.loads(out)["code"], "target.invalid")
-            self.assertIn("refused", log.call_args.args[0])
-
-    def test_request_id_is_logged_and_stripped(self):
-        rid = "0123456789abcdef"
-        rc, ex, _, log = self.run_gw(f"collect users.list rid={rid}")
-        self.assertEqual(ex.call_args.args[1][-2:], ["collect", "users.list"])   # rid 는 노드 실행기로 넘기지 않음
-        self.assertEqual(log.call_args.args, (f"rid={rid} collect users.list", "info"))
-        rc, ex, _, log = self.run_gw(f"helper user.create rid={rid}")
-        self.assertEqual(ex.call_args.args[1][-1], "user.create")
-        self.assertEqual(log.call_args.args, (f"rid={rid} helper user.create", "notice"))   # 변경 호출은 notice
-        for bad in ("collect users.list rid=xyz", "collect users.list rid=0123456789ABCDEF", "rid=0123456789abcdef",
-                    "collect users.list rid=0123456789abcdef rid=0123456789abcdef"):
-            rc, ex, out, log = self.run_gw(bad)
-            self.assertEqual(rc, 1, bad)
-            ex.assert_not_called()
-            self.assertEqual(log.call_args.args[1], "warning")
-
-    def test_busy_when_no_slot(self):
-        with mock.patch.object(self.gw, "take_slot", return_value=None):
-            rc, ex, out, log = self.run_gw("helper user.create rid=0123456789abcdef")
-        self.assertEqual((rc, json.loads(out)["code"]), (1, "target.busy"))
-        ex.assert_not_called()
-        self.assertIn("busy rid=0123456789abcdef", log.call_args.args[0])
-
-    def test_slots(self):
-        d = tempfile.mkdtemp(prefix="lac-gw-")
-        with mock.patch.object(self.gw, "SLOT_WAIT", 0.2):
-            fds = [self.gw.take_slot(d) for _ in range(self.gw.SLOTS)]
-            self.assertTrue(all(isinstance(x, int) and x >= 0 for x in fds))
-            self.assertTrue(os.get_inheritable(fds[0]))   # exec 뒤에도 잡고 있도록
-            self.assertIsNone(self.gw.take_slot(d))        # 다 찼음
-            os.close(fds[0])
-            fd = self.gw.take_slot(d)                      # 하나 풀리면 다시 잡힘
-            self.assertIsNotNone(fd)
-            for x in fds[1:] + [fd]:
-                os.close(x)
-        self.assertEqual(self.gw.take_slot("/proc/lac-no-such-dir"), -1)   # 자리 파일을 못 만들면 막지 않음
-
-    def test_digest_ignores_screen_files(self):
-        root = Path(tempfile.mkdtemp(prefix="lac-dg-"))
-        for rel, text in (("collectors.py", "a"), ("lac/x.py", "b"), ("lac/i18n/ko.json", "{}"), ("lac/static/js/a.js", "c"),
-                          ("lac/templates/a.html", "d"), ("lac/tui/t.py", "e")):
-            (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (root / rel).write_text(text)
-        first = hosts.code_digest(root)
-        self.assertEqual(first, self.gw.code_digest(str(root)))
-        for rel in ("lac/static/js/a.js", "lac/templates/a.html", "lac/tui/t.py"):
-            (root / rel).write_text("changed")
-        self.assertEqual(hosts.code_digest(root), first)          # 화면·TUI 만 바뀜 → 같음
-        (root / "lac/i18n/ko.json").write_text('{"a": 1}')
-        self.assertNotEqual(hosts.code_digest(root), first)       # 노드 코드가 바뀜 → 다름
-        self.assertEqual(hosts.code_digest(root), self.gw.code_digest(str(root)))
-
-    def test_refuses_root(self):
-        out = io.StringIO()
-        with mock.patch.dict(os.environ, {"SSH_ORIGINAL_COMMAND": "version"}), mock.patch.object(self.gw.os, "geteuid", return_value=0), \
-                mock.patch.object(self.gw, "log"), redirect_stdout(out):
-            self.assertEqual(self.gw.main(), 1)
-
-    def test_version_and_digest_match_central(self):
-        self.assertEqual(self.gw.code_digest(str(ROOT)), hosts.code_digest(ROOT))
-        with mock.patch.object(self.gw, "APP", str(ROOT)), mock.patch.object(self.gw, "LIBEXEC", str(ROOT / "helper")), \
-                mock.patch.object(self.gw, "HELPER", str(ROOT / "helper" / "lac-helper")):
-            v = self.gw.version()["data"]
-        mine = hosts.local_versions()
-        for k in ("version", "code", "helper", "userjob", "gateway"):
-            self.assertEqual(v[k], mine[k], k)
 
 
 class HostsStoreTest(Base):
@@ -176,7 +60,12 @@ class HostsStoreTest(Base):
                 hosts.scan(bad)
 
     def test_add_requires_confirmed_and_unchanged_key(self):
-        base = {"name": "node1", "host": "192.0.2.10", "port": 2222, "key": self.key}
+        base = {"name": "node1", "host": "192.0.2.10", "port": 2222, "key": self.key, "user": "admin",
+                "protected_users": "ops, alice ops"}
+        for bad in ({"user": None}, {"user": "root"}, {"user": "Bad User"}, {"protected_users": "ok, a;b"}):
+            with self.scanned(self.key), self.assertRaises(TargetError) as cm:   # 접속 계정은 꼭 (root 안 됨)
+                hosts.add({**base, **bad, "confirm_fingerprint": self.fp})
+            self.assertEqual(cm.exception.code, "target.invalid_user", bad)
         with self.scanned(self.key), self.assertRaises(TargetError) as cm:
             hosts.add(base)
         self.assertEqual(cm.exception.code, "target.fingerprint_unconfirmed")
@@ -186,7 +75,7 @@ class HostsStoreTest(Base):
         self.assertEqual(cm.exception.code, "target.host_key")
         with self.scanned(self.key), mock.patch.object(audit, "record") as rec:
             e = hosts.add({**base, "confirm_fingerprint": self.fp})
-        self.assertEqual((e["fingerprint"], e["user"]), (self.fp, "lac"))
+        self.assertEqual((e["fingerprint"], e["user"], e["protected_users"]), (self.fp, "admin", ["ops", "alice"]))
         self.assertEqual(rec.call_args.args[0], "host.add")
         self.assertEqual(hosts.known_hosts_path().read_text(), f"[192.0.2.10]:2222 {self.key}\n")
         self.assertEqual(oct(hosts.known_hosts_path().stat().st_mode & 0o777), "0o600")
@@ -197,8 +86,12 @@ class HostsStoreTest(Base):
             with self.assertRaises(TargetError):
                 hosts.add({**base, "name": name, "confirm_fingerprint": self.fp})
         t = hosts.target("node1")
-        self.assertEqual((t.host, t.port, t.user), ("192.0.2.10", 2222, "lac"))
+        self.assertEqual((t.host, t.port, t.user, t.protected_users), ("192.0.2.10", 2222, "admin", ["ops", "alice"]))
         self.assertEqual(t.known_hosts, str(hosts.known_hosts_path()))
+        hosts.update("node1", {"protected_users": ["bob"], "note": "web"})   # 노드별 설정은 중앙에서 고친다
+        self.assertEqual((hosts.get("node1")["protected_users"], hosts.get("node1")["note"]), (["bob"], "web"))
+        self.assertFalse(hosts.legacy(hosts.get("node1")))
+        self.assertTrue(hosts.legacy({"user": "lac"}))   # 옛 방식 항목 → 이전 안내
         hosts.remove("node1")
         self.assertEqual(hosts.known_hosts_path().read_text(), "")
         with self.assertRaises(TargetError):
@@ -268,18 +161,25 @@ class HealthTest(Base):
     def test_busy_and_failures_recorded(self):
         t = self.node.target
         with self.node.patch:
-            self.node.set_mode("busy")
-            with self.assertRaises(TargetError) as cm:
-                t.collect("users.list")
+            slot = t._slot()   # 동시 실행 제한은 중앙에서 노드별로 (Phase 12)
+            for _ in range(t.SLOTS):
+                slot.acquire()
+            try:
+                with mock.patch.object(t, "SLOT_WAIT", 0.1), self.assertRaises(TargetError) as cm:
+                    t.collect("users.list")
+            finally:
+                for _ in range(t.SLOTS):
+                    slot.release()
             self.assertEqual(cm.exception.code, "target.busy")
+            self.assertEqual(self.node.calls(), [])   # 노드에 접속하지 않음
             self.node.set_mode("down")
             with self.assertRaises(TargetError):
-                t.version()
+                t.probe()
             h = target_mod.health("node1")
             self.assertEqual((h["failures"], h["last_error"]["code"]), (2, "target.unreachable"))
             self.assertEqual(h["last_error"]["rid"], t.last_rid)
             self.node.set_mode("")
-            t.version()
+            t.probe()
         h = target_mod.health("node1")
         self.assertEqual(h["failures"], 0)
         self.assertIn("last_ok", h)
@@ -310,10 +210,14 @@ class SelectionTest(Base):
         p.start()
         self.addCleanup(p.stop)
 
-    def post(self, url, body, method="POST"):
-        return self.c.open(url, method=method, json=body, headers={"X-CSRF-Token": self.csrf})
+    def post(self, url, body, method="POST", host=None):
+        headers = {"X-CSRF-Token": self.csrf}
+        if host is not None:
+            headers["X-LAC-Host"] = host
+        return self.c.open(url, method=method, json=body, headers=headers)
 
-    def test_select_reads_node_and_blocks_changes(self):
+    def test_select_reads_node_and_changes_it(self):
+        target_mod.forget_probe("node1")
         self.assertEqual(self.post("/api/hosts/select", {"name": "node1"}).get_json()["current"], "node1")
         before = len(self.node.calls())
         r = self.c.get("/api/users")
@@ -321,13 +225,56 @@ class SelectionTest(Base):
         self.assertEqual(remote_cmd(self.node.calls()[before]), ["collect", "users.list"])   # 노드에서 읽음
         html = self.c.get("/users").get_data(as_text=True)
         self.assertIn('name="lac-host" content="node1"', html)
+        self.assertIn('name="lac-host-writable" content="1"', html)
+        self.assertIn('name="lac-priv" content="1"', html)   # sudo 가능한 노드 → 변경 버튼 사용 (Phase 12)
         self.assertIn("remote-banner", html)
-        r = self.post("/api/users", {"name": "zz1", "password": "long-password-1"})
-        self.assertEqual((r.status_code, r.get_json()["code"]), (403, "target.read_only"))
-        r = self.post("/api/audit/jobs/clear", {"confirm": "clear"})
-        self.assertEqual(r.status_code, 403)
+        body = {"name": "zz1", "password": "long-password-1"}
+        for host in (None, "local", "node2"):   # 화면이 보낸 서버 이름이 없거나 다르면 거부 (다른 창에서 서버를 바꾼 경우)
+            r = self.post("/api/users", body, host=host)
+            self.assertEqual((r.status_code, r.get_json()["code"]), (409, "target.host_mismatch"), host)
+        with mock.patch.object(audit, "record", wraps=audit.record) as rec:
+            r = self.post("/api/users", body, host="node1")
+        self.assertEqual(r.status_code, 201, r.get_json())
+        last = self.node.calls()[-1]
+        self.assertEqual(remote_cmd(last), ["helper", "user.create"])   # 노드의 helper 로
+        kw = rec.call_args.kwargs
+        self.assertEqual((rec.call_args.args, kw["host"], kw["rid"]), (("user.create", "success"), "node1", last["env"]["rid"]))
+        self.assertNotIn("long-password-1", json.dumps(last["args"]))
+        # 되돌릴 수 없는 작업: 대상 이름과 서버 이름을 모두 입력해야 한다
+        r = self.post("/api/users/zz1", {"confirm": "zz1"}, method="DELETE", host="node1")
+        self.assertEqual((r.status_code, r.get_json()["code"]), (400, "target.confirm_host"))
+        r = self.post("/api/users/zz1", {"confirm": "zz1", "confirm_host": "local"}, method="DELETE", host="node1")
+        self.assertEqual(r.status_code, 400)
+        r = self.post("/api/users/zz1", {"confirm": "zz1", "confirm_host": "node1"}, method="DELETE", host="node1")
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(remote_cmd(self.node.calls()[-1]), ["helper", "user.delete"])
+        r = self.post("/api/audit/jobs/clear", {"confirm": "clear"}, host="node1")   # 중앙 데이터 정리는 서버와 무관
+        self.assertEqual(r.status_code, 200, r.get_json())
         self.assertEqual(self.post("/api/hosts/select", {"name": "local"}).get_json()["current"], "local")
         self.assertNotIn("remote-banner", self.c.get("/users").get_data(as_text=True))
+        r = self.post("/api/users", body, host="node1")   # 지금 서버를 고른 뒤 옛 노드 화면에서 보낸 요청
+        self.assertEqual((r.status_code, r.get_json()["code"]), (409, "target.host_mismatch"))
+
+    def test_node_without_sudo_is_read_only(self):
+        self.node.set_mode("nosudo")
+        target_mod.forget_probe("node1")
+        self.post("/api/hosts/select", {"name": "node1"})
+        html = self.c.get("/users").get_data(as_text=True)
+        self.assertIn('name="lac-host-writable" content="0"', html)
+        self.assertIn('name="lac-priv" content="0"', html)
+        self.assertEqual(self.c.get("/api/users").status_code, 200)   # 조회는 됨
+        n = len(self.node.calls())
+        r = self.post("/api/users", {"name": "zz1", "password": "long-password-1"}, host="node1")
+        self.assertEqual((r.status_code, r.get_json()["code"]), (403, "target.read_only"))
+        self.assertEqual(len(self.node.calls()), n)   # 노드에 변경을 보내지 않음
+        with mock.patch.object(audit, "record") as rec:   # helper 를 직접 불러도 sudo 가 안 되면 priv.unavailable (denied 기록)
+            from lac.core import ops
+            with mock.patch.object(context, "target", return_value=hosts.target("node1")):
+                with self.assertRaises(Exception) as cm:
+                    ops.perform("user.create", {"name": "zz1"})
+        self.assertEqual(getattr(cm.exception, "code", None), "priv.unavailable")
+        self.assertEqual(rec.call_args.args[1], "denied")
+        target_mod.forget_probe("node1")
 
     def test_select_unknown(self):
         r = self.post("/api/hosts/select", {"name": "nope"})
@@ -341,9 +288,17 @@ class SelectionTest(Base):
     def test_status_and_list(self):
         st = self.c.get("/api/hosts/status?name=node1").get_json()
         self.assertTrue(st["reachable"])
-        self.assertEqual(st["versions"]["hostname"], "node1")
+        self.assertEqual(st["probe"]["python"].split(".")[0], "3")   # 노드 점검 (Phase 12)
+        self.assertTrue(st["probe"]["sudo"])
+        self.assertTrue(st["writable"])
         self.assertIn("summary", st)
-        self.assertFalse(st["same"]["code"])
+        self.assertNotIn("same", st)   # 설치본 비교 없음 - 노드는 늘 중앙의 묶음을 실행
+        self.node.set_mode("nosudo")
+        st = self.c.get("/api/hosts/status?name=node1").get_json()
+        self.assertEqual((st["reachable"], st["writable"]), (True, False))
+        self.node.set_mode("legacy")
+        st = self.c.get("/api/hosts/status?name=node1").get_json()
+        self.assertEqual((st["reachable"], st["code"], st["legacy"]), (False, "target.legacy_node", True))
         self.node.set_mode("down")
         st = self.c.get("/api/hosts/status?name=node1").get_json()
         self.assertEqual((st["reachable"], st["code"]), (False, "target.unreachable"))
@@ -375,13 +330,16 @@ class SelectionTest(Base):
 
 
 class ScriptsTest(unittest.TestCase):
-    def test_install_node(self):
-        s = (ROOT / "deploy" / "install-node.sh").read_text()
-        for needle in ('restrict,command=\\"$LIBEXEC/lac-gateway\\"', 'from=\\"$FROM\\"', "-o root -g root -m 0644 \"$TMP\" \"$DATA/.ssh/authorized_keys\"",
-                       "usermod -s /bin/sh -p '*'", 'sh "$SRC/helper/install.sh" "$ACCOUNT"', "protected-users", "ssh-keygen -lf",
-                       "systemctl is-active -q lac-web"):
+    def test_node_scripts(self):
+        """Phase 12: 노드 설치 스크립트·게이트웨이는 없다. 옛 노드 정리 스크립트는 저장소 없이 단독 실행."""
+        self.assertFalse((ROOT / "deploy" / "install-node.sh").exists())
+        self.assertFalse((ROOT / "helper" / "lac-gateway").exists())
+        self.assertFalse((ROOT / "lac" / "node.py").exists())
+        s = (ROOT / "deploy" / "uninstall-node.sh").read_text()
+        for needle in ("systemctl is-active -q lac-web", "/etc/sudoers.d/lac", "visudo -cq", "lac-gateway", "userdel lac"):
             self.assertIn(needle, s)
-        for f in ("install-node.sh", "uninstall-node.sh", "install-service.sh"):
+        self.assertNotIn("$SRC", s)
+        for f in ("uninstall-node.sh", "install-service.sh"):
             self.assertEqual(subprocess.run(["sh", "-n", str(ROOT / "deploy" / f)]).returncode, 0, f)
 
     def test_install_service_makes_key_as_lac(self):

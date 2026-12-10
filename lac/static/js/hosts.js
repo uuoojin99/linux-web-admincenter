@@ -32,8 +32,7 @@
     if (!st.reachable) return { cls: "down", text: t("hosts.down") };
     const s = st.summary || {};
     const warn = (s.services_failed || []).length || (s.helper && !s.helper.available) ||
-      [s.cpu_level, s.memory_level, s.disk && s.disk.level].some((x) => x === "critical" || x === "warning") ||
-      Object.values(st.same || {}).some((ok) => !ok);
+      [s.cpu_level, s.memory_level, s.disk && s.disk.level].some((x) => x === "critical" || x === "warning");
     return warn ? { cls: "warn", text: t("hosts.attention") } : { cls: "up", text: t("hosts.up") };
   }
 
@@ -47,11 +46,13 @@
     if (s.helper) out.push(s.helper.available
       ? el("span", { class: "srv-flag ok" }, "✓ ", t("hosts.helper_ok"))
       : el("span", { class: "srv-flag bad" }, "⚠ ", t("hosts.no_helper")));
-    if (!isLocal && st.same) {
-      const diff = Object.entries(st.same).filter(([, ok]) => !ok).map(([k]) => k);
-      out.push(diff.length
-        ? el("span", { class: "srv-flag warn", title: diff.join(", ") }, "⚠ ", t("hosts.install_differs"))
-        : el("span", { class: "srv-flag ok" }, "✓ ", t("hosts.install_same")));
+    if (!isLocal && st.probe) {   // 노드 점검 (Phase 12): sudo 가 되면 변경 가능, 아니면 조회 전용
+      const p = st.probe;
+      out.push(p.sudo
+        ? el("span", { class: "srv-flag ok", title: `${p.user} · sudo -n /usr/bin/python3` }, "✓ ", t("hosts.writable"))
+        : el("span", { class: "srv-flag warn", title: t("hosts.read_only_why", { user: p.user }) }, "🔒 ", t("hosts.read_only")));
+      if (!p.journal) out.push(el("span", { class: "srv-flag warn", title: t("hosts.no_journal_why") }, "⚠ ", t("hosts.no_journal")));
+      out.push(el("span", { class: "srv-flag", title: p.os || "" }, `python ${p.python}`));
     }
     if (s.load) out.push(el("span", { class: "srv-flag" }, `${t("hosts.load")} ${s.load.map((x) => x.toFixed(2)).join(" ")}`));
     const hl = st.health || {};
@@ -70,7 +71,11 @@
       el("div", { class: "menu-panel" },
         el("div", { class: "small" }, el("span", { class: "muted" }, t("hosts.col.address")), el("div", { class: "mono" }, `${h.user}@${h.host}:${h.port}`)),
         el("div", { class: "small" }, el("span", { class: "muted" }, t("hosts.fingerprint")), el("div", { class: "mono" }, h.fingerprint)),
+        el("div", { class: "small" }, el("span", { class: "muted" }, t("hosts.f.protected")),
+          el("div", { class: "mono" }, (h.protected_users || []).join(", ") || "-")),
         h.added ? el("div", { class: "small muted" }, `${t("hosts.added_at")} ${h.added.slice(0, 16).replace("T", " ")}`) : null,
+        h.legacy ? el("div", { class: "small warn-text" }, t("hosts.legacy_note")) : null,
+        btn(t("hosts.edit_protected"), () => editProtected(h)),
         btn(t("hosts.remove_title"), () => remove(h), { danger: true })));
     return d;
   }
@@ -99,6 +104,7 @@
     let body;
     if (!st) body = el("div", { class: "srv-body muted" }, t("common.loading"));
     else if (!st.reachable) body = el("div", { class: "srv-body" }, el("div", { class: "error" }, t(st.code || "target.unreachable")),
+      st.legacy || st.code === "target.legacy_node" ? el("div", { class: "small" }, t("hosts.legacy_note")) : null,
       st.error ? el("div", { class: "muted small mono srv-err" }, st.error) : null,
       st.health && st.health.failures > 1 ? el("div", { class: "muted small" }, t("hosts.failures", { n: st.health.failures,
         ok: st.health.last_ok ? new Date(st.health.last_ok * 1000).toLocaleString() : t("hosts.never") })) : null);
@@ -144,12 +150,42 @@
     $("#key-alert").classList.toggle("hidden", !kp.length);
     $("#key-alert").replaceChildren(el("b", {}, t("target.key_insecure")),
       el("ul", {}, ...kp.map((c) => el("li", {}, t(c)))), el("div", { class: "muted small" }, t("hosts.key.fix")));
+    // 노드 준비 (Phase 12: 노드에는 LAC 를 설치하지 않는다 - 관리자 계정에 공개키, 변경용 sudoers 한 줄)
     const key = S.public_key;
-    $("#install-cmd").textContent = key ? `sudo sh deploy/install-node.sh --from <${t("hosts.central_ip")}> '${key}'` : t("hosts.no_key");
-    $("#copy-slot").replaceChildren(key ? btn(t("hosts.copy"), () => copyText($("#install-cmd").textContent)) : "");
+    $("#key-cmd").textContent = key ? keyCommand(key) : t("hosts.no_key");
+    $("#copy-key").replaceChildren(key ? btn(t("hosts.copy"), () => copyText($("#key-cmd").textContent)) : "");
+    $("#sudo-cmd").textContent = SUDO_CMD;
+    $("#copy-sudo").replaceChildren(btn(t("hosts.copy"), () => copyText(SUDO_CMD)));
     $("#key-note").textContent = t("hosts.key_note", { path: S.key_path });
     if (!S.hosts.length) $("#node-setup").open = true;
     await refreshStatus();
+  }
+
+  // sudoers: 먼저 임시 파일로 문법을 검사한 뒤 설치 (잘못된 파일이 sudoers.d 에 들어가면 sudo 전체가 막힘)
+  const SUDO_CMD = 'f=$(mktemp) && echo "$USER ALL=(root) NOPASSWD: /usr/bin/python3" > "$f"'
+    + ' && sudo visudo -cf "$f" && sudo install -o root -g root -m 0440 "$f" /etc/sudoers.d/lac-python3; rm -f "$f"';
+  // 중앙 키는 중앙 IP 에서만, 전달·터미널 없이 (restrict). 관리자 본인의 다른 키에는 영향 없음
+  function keyCommand(key) {
+    return `install -d -m 700 ~/.ssh && echo 'from="<${t("hosts.central_ip")}>",restrict ${key}'`
+      + " >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys";
+  }
+
+  function probeLines(p) {
+    return el("ul", { class: "small" },
+      el("li", {}, `${t("hosts.probe.os")}: ${p.os || "-"} · python ${p.python} · ${p.hostname}`),
+      el("li", {}, `${t("hosts.f.user")}: ${p.user} (uid ${p.uid}) · ${(p.groups || []).join(", ")}`),
+      el("li", { class: p.sudo ? "" : "warn-text" }, p.sudo ? `✓ ${t("hosts.writable")}` : `🔒 ${t("hosts.read_only_why", { user: p.user })}`),
+      el("li", { class: p.journal ? "" : "warn-text" }, p.journal ? `✓ ${t("hosts.probe.journal_ok")}` : `⚠ ${t("hosts.no_journal_why")}`));
+  }
+
+  async function editProtected(h) {
+    const v = await form({ title: t("hosts.edit_protected"), intro: t("hosts.protected_intro", { name: h.name }), server: false,
+      fields: [{ name: "protected_users", label: t("hosts.f.protected"), value: (h.protected_users || []).join(", "),
+                 help: t("hosts.f.protected_help") }] });
+    if (!v) return;
+    await send(`/api/hosts/${encodeURIComponent(h.name)}`, "PATCH", v);
+    toast(t("common.saved"));
+    await load();
   }
 
   async function openServer(name) {
@@ -158,7 +194,7 @@
   }
 
   async function remove(h) {
-    const ok = await confirmTyped({ title: t("hosts.remove_title"), message: t("hosts.remove_body", { name: h.name }),
+    const ok = await confirmTyped({ title: t("hosts.remove_title"), server: false, message: t("hosts.remove_body", { name: h.name }),
                                     expect: h.name, submit: t("common.delete") });
     if (!ok) return;
     await send(`/api/hosts/${encodeURIComponent(h.name)}`, "DELETE", { confirm: h.name });
@@ -167,27 +203,36 @@
   }
 
   async function register() {
-    const a = await form({ title: t("hosts.add_title"), intro: t("hosts.add_intro"), submit: t("hosts.scan"),
+    const a = await form({ title: t("hosts.add_title"), intro: t("hosts.add_intro"), submit: t("hosts.scan"), server: false,
       fields: [{ name: "host", label: t("hosts.f.host"), required: true, placeholder: "192.168.111.201" },
                { name: "port", label: t("hosts.f.port"), value: "22", required: true }] });
     if (!a) return;
     const { keys } = await send("/api/hosts/scan", "POST", a);
-    const b = await form({ title: t("hosts.add_title"), intro: t("hosts.fp_intro", { host: a.host }), submit: t("hosts.add"),
+    const b = await form({ title: t("hosts.add_title"), intro: t("hosts.fp_intro", { host: a.host }), submit: t("hosts.add"), server: false,
       fields: [
         { name: "key", label: t("hosts.f.key"), type: "select", value: keys[0].key,
           options: keys.map((k) => ({ value: k.key, label: `${k.type}  ${k.fingerprint}` })) },
         { name: "confirmed", label: t("hosts.f.confirm"), type: "checkbox", help: t("hosts.f.confirm_help") },
         { name: "name", label: t("hosts.f.name"), required: true, help: t("target.invalid_name") },
-        { name: "user", label: t("hosts.f.user"), value: "lac", required: true },
+        { name: "user", label: t("hosts.f.user"), value: "", required: true, placeholder: "guru", help: t("hosts.f.user_help") },
+        { name: "protected_users", label: t("hosts.f.protected"), help: t("hosts.f.protected_help") },
         { name: "note", label: t("hosts.f.note") }],
       validate: (v) => (!v.confirmed ? t("target.fingerprint_unconfirmed")
-        : (/^[a-z0-9][a-z0-9-]{0,31}$/.test(v.name) && v.name !== "local" ? null : t("target.invalid_name"))) });
+        : !(/^[a-z0-9][a-z0-9-]{0,31}$/.test(v.name) && v.name !== "local") ? t("target.invalid_name")
+        : v.user === "root" || !/^[a-z_][a-z0-9_-]{0,31}$/.test(v.user) ? t("target.invalid_user")
+        : null) });
     if (!b) return;
     const fp = keys.find((k) => k.key === b.key).fingerprint;
     const r = await send("/api/hosts", "POST", { ...a, ...b, confirm_fingerprint: fp });
-    if (r.test.ok) toast(t("hosts.added", { name: r.host }));
-    else toast(t("hosts.added_unreachable", { name: r.host }), "fail", `${t(r.test.code)}\n${r.test.error || ""}`);
     await load();
+    // 등록 직후 노드 점검 결과 (python3·sudo·저널) 를 보여 준다
+    if (r.test.ok) {
+      await form({ title: t("hosts.added", { name: r.host }), intro: el("div", {}, el("p", {}, t("hosts.probe.title")),
+        probeLines(r.test.probe), r.test.probe.sudo ? null : el("pre", { class: "mono" }, SUDO_CMD)),
+        fields: [], submit: t("common.close"), server: false });
+    } else {
+      toast(t("hosts.added_unreachable", { name: r.host }), "fail", `${t(r.test.code)}\n${r.test.error || ""}`);
+    }
   }
 
   function schedule() {

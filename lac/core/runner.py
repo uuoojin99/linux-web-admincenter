@@ -33,7 +33,7 @@ ALLOWED_COMMANDS: dict[str, tuple[str, ...]] = {
     "findmnt": ("/usr/bin/findmnt", "/bin/findmnt"),      # Storage (조회)
     "gpg": ("/usr/bin/gpg",),                             # Encryption: 파일 암호화·복호화 (LAC 계정 권한)
     "man": ("/usr/bin/man",),                             # Command Guide: 설명서 보기 (읽기 전용)
-    "ssh": ("/usr/bin/ssh",),                             # 중앙 관리: 노드의 lac-gateway 호출 (lac.core.target)
+    "ssh": ("/usr/bin/ssh",),                             # 중앙 관리: 노드 무설치 실행 (lac.core.target, 고정 로더 명령만)
     "ssh-keyscan": ("/usr/bin/ssh-keyscan",),             # 중앙 관리: 서버 등록 때 호스트 키 지문 확인 (로그인 안 함)
 }
 # 명령별로 추가를 허용하는 환경 변수
@@ -90,9 +90,12 @@ def validate_args(args: list[str]) -> None:
 
 
 def run(name: str, args: list[str] | tuple[str, ...] = (), *, timeout: int = DEFAULT_TIMEOUT,
-        stdin: str | None = None, check: bool = True, utf8: bool = False,
+        stdin: str | bytes | None = None, check: bool = True, utf8: bool = False,
         extra_env: dict[str, str] | None = None) -> Result:
-    """utf8=True: 비ASCII 이름(예: NetworkManager 연결 이름)이 깨지지 않도록 LC_ALL=C.UTF-8."""
+    """utf8=True: 비ASCII 이름(예: NetworkManager 연결 이름)이 깨지지 않도록 LC_ALL=C.UTF-8.
+
+    stdin 이 bytes 면 그대로 보내고, 출력은 UTF-8 로 읽는다 (노드 무설치 실행 묶음, Phase 12).
+    """
     path = resolve(name)
     args = list(args)
     validate_args(args)
@@ -105,9 +108,12 @@ def run(name: str, args: list[str] | tuple[str, ...] = (), *, timeout: int = DEF
             raise CommandError("cmd.invalid_arg", k)
         env[k] = str(v)
     try:
-        cp = subprocess.run(argv, input=stdin, capture_output=True, text=True,
+        binary = isinstance(stdin, bytes)
+        cp = subprocess.run(argv, input=stdin, capture_output=True, text=not binary,
                             timeout=timeout, check=False,
                             env=env)
+        if binary:
+            cp.stdout, cp.stderr = cp.stdout.decode("utf-8", "replace"), cp.stderr.decode("utf-8", "replace")
     except subprocess.TimeoutExpired as exc:
         raise CommandError("cmd.timeout", name) from exc
     except OSError as exc:

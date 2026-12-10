@@ -8,6 +8,7 @@
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <meta name="lac-priv" content="{{ '1' if priv_available else '0' }}">
   <meta name="lac-host" content="{{ lac_host }}">
+  <meta name="lac-host-writable" content="{{ '1' if lac_host_writable else '0' }}">
   <title>{% block title %}{% if active_module %}{{ module_by_id[active_module].name }} · {% endif %}{{ t('app.name') }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
@@ -120,7 +121,7 @@
     <main>
       {% if current_user and lac_host != 'local' and request.endpoint != 'hosts.page' %}
       <div class="remote-banner" role="note"><b>{{ t('hosts.remote_banner', name=lac_host) }}</b>
-        <span>{{ t('hosts.remote_banner_note') }}</span></div>
+        <span>{{ t('hosts.remote_banner_note' if lac_host_writable else 'hosts.remote_banner_read_only') }}</span></div>
       {% endif %}
       {% block content %}{% endblock %}
       <p id="error" class="error hidden" role="alert"></p>

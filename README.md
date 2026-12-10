@@ -19,6 +19,7 @@ Web GUI와 TUI로 Linux 시스템을 통합 관리하는 플랫폼입니다. 한
 | 9 | 중앙 관리 기반: 대상 서버(Target) 계층, 조회 등록부, 노드 조회 실행기, 감사·작업 기록에 서버 이름 | **완료** (2026-12-09. 코드 정리만, 시스템 변경 없음. 자동 테스트 281개 - 가짜 ssh 로 노드를 흉내 내 지금 서버와 같은 응답인지 비교. 서버 등록·실제 SSH 연결은 Phase 10) |
 | 10 | 노드 설치와 원격 조회: 노드 게이트웨이(SSH 강제 명령), 노드 설치 스크립트, 서버 등록(호스트 키 지문 확인)·선택, 서버 상태 개요 | **완료** (2026-12-09. 실제 검증: 노드 192.168.111.200 설치·등록, 서버 목록 연결됨·설치본 같음, 노드 선택 시 원격 표시·노드 데이터·변경 버튼 비활성, local 복귀. 노드는 조회만, 변경은 Phase 12) |
 | 11 | 중앙 관리 보안: 중앙 키 점검(맞지 않으면 노드 접속 안 함)·키 교체(`--rotate-key`), 요청 ID(중앙 감사 ↔ 노드 저널), 노드 게이트웨이 전체 호출 기록·동시 실행 제한, 노드별 실패 기록, 감사 로그 서버 필터, 설치본 비교를 노드 코드로 한정 | **완료** (2026-12-09. 자동 테스트 305개. 실제 검증: 노드 192.168.111.200 에서 설치본 같음·키 경고 없음, 노드 저널 rid 기록, 감사 로그 서버 필터) |
+| 12 | 노드 무설치(agentless): 중앙이 호출마다 LAC 묶음을 SSH 표준입력으로 보내 실행(노드에 파일 안 남김), 노드 변경(sudo 가 되는 노드), 확인 창에 서버 이름·노드의 되돌릴 수 없는 작업은 서버 이름 입력, 노드 감사 기록을 중앙으로(서버 이름·rid), TUI 서버 선택(H), 관리자 계정으로 등록·노드 점검·보호 계정, 옛 방식 정리 스크립트 | **완료** (2026-12-10. 자동 테스트 326개. 실제 검증: 노드 192.168.111.200 옛 설치 정리·관리자 계정으로 재등록, 18개 모듈 조회, 시험 계정·그룹·crontab·ufw 규칙·압축/해제·백업(예약 실행기 생성·삭제) 변경 후 되돌림, 노드에 LAC 파일 없음, 중앙 감사 rid 18건 = 노드 저널. 미검증: 웹·TUI 화면에서의 노드 변경 조작(같은 서비스 함수로 검증), IP·DNS·방화벽 켜기/끄기·전체 업그레이드) |
 
 ### 모듈별 상태
 
@@ -75,29 +76,62 @@ sudo sh deploy/install-service.sh
 
 설치 뒤에는 sudoers 대상이 lac 으로 바뀌므로, 본인 계정으로 띄운 `python3 app.py` 에서는 변경 기능이 비활성(helper 미허용)으로 나옵니다.
 
-### 노드 설치 (Phase 10, 중앙에서 관리할 우분투 서버)
+### 노드 준비 (Phase 12 무설치, 중앙에서 관리할 우분투 서버)
 
-1. 중앙 서버에서 `sudo sh deploy/install-service.sh` 를 (다시) 실행하면 중앙 전용 SSH 키(`/var/lib/lac/ssh/id_ed25519`)가 만들어지고 공개키가 출력됩니다. 웹 메인(서버 목록)의 '노드 준비'에도 설치 명령이 공개키와 함께 나옵니다.
-2. 노드에 이 저장소를 옮기고(예: 중앙에서 `tar --exclude=.git-data -czf /tmp/lac.tgz -C ~ linux-web-admin` 후 `scp`), 노드에서:
+노드에는 LAC 를 **설치하지 않습니다**. 중앙이 호출할 때마다 필요한 LAC 코드 묶음(zip, 약 120KB)을 SSH 표준입력으로 보내고,
+노드의 기본 `python3` 가 메모리에서 불러 실행한 뒤 JSON 만 돌려줍니다. 노드에 필요한 것은 세 가지입니다.
+
+1. 우분투 기본 `python3` (3.10 이상, 추가 패키지 없음 - flask 도 쓰지 않음)
+2. 관리자 계정(root 아님)에 중앙 공개키. 웹 메인(서버 목록)의 **노드 준비**에 공개키가 들어간 명령이 나옵니다 (`<중앙 서버 IP>` 를 바꿔 노드의 관리자 계정에서 실행):
    ```bash
-   cd linux-web-admin
-   sudo sh deploy/install-node.sh --from <중앙 서버 IP> 'ssh-ed25519 AAAA... lac-central@<중앙>'
+   install -d -m 700 ~/.ssh && echo 'from="<중앙 서버 IP>",restrict ssh-ed25519 AAAA... lac-central@<중앙>' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
    ```
-   python3-flask(없으면 apt 로 설치), lac 계정(비밀번호 없음), /opt/lac 코드, helper·lac-userjob·lac-gateway, sudoers(lac → helper 하나),
-   `/var/lib/lac/.ssh/authorized_keys`(root 소유, `from="<중앙 IP>",restrict,command="lac-gateway"`), 보호 관리자를 설치합니다. 마지막에 호스트 키 지문을 출력합니다.
-3. 중앙 웹 메인(**서버 목록**) 맨 아래 **＋ 서버 등록**: 노드 주소 입력 → 지문이 노드에서 본 것과 같은지 확인 → 등록(연결 시험 포함).
-4. 메인 서버 목록에서 서버 줄을 누르면 그 서버의 대시보드(`/dashboard`)로 들어가고, 왼쪽 메뉴의 화면들도 그 서버를 조회합니다(머리글 서버 선택으로도 바꿀 수 있음). 메인은 로그인 직후 화면이며 서버마다 상태·CPU·메모리·디스크·실패 서비스·helper·설치본 비교를 한 줄로 보여 주고, 새로고침 주기 설정을 따릅니다. 지금 단계에서 노드는 **조회만** 됩니다.
+3. (변경까지 하려면) sudoers 한 줄. 없으면 그 노드는 **조회 전용**입니다. 임시 파일을 visudo 로 검사한 뒤 설치합니다:
+   ```bash
+   f=$(mktemp) && echo "$USER ALL=(root) NOPASSWD: /usr/bin/python3" > "$f" && sudo visudo -cf "$f" && sudo install -o root -g root -m 0440 "$f" /etc/sudoers.d/lac-python3; rm -f "$f"
+   ```
+   로그·작업 진행 상황을 읽으려면 계정이 `adm` 또는 `systemd-journal` 그룹이어야 합니다 (우분투 첫 관리자 계정은 이미 `adm`).
 
-노드 기록 (Phase 11): 노드의 `journalctl -t lac-gateway` 에 모든 호출이 `rid=<요청 ID>` 와 함께 남습니다(조회 info, helper notice, 거부·혼잡 warning).
-중앙 감사 로그의 노드 작업 상세에 같은 '노드 요청 ID'가 나오므로 `journalctl -t lac-gateway | grep rid=<값>` 으로 짝지을 수 있습니다.
-한 노드에서 동시에 6개까지 실행하고, 넘으면 3초 기다린 뒤 '노드가 바쁩니다'(`target.busy`)로 거부합니다.
+등록: 웹 메인 맨 아래 **＋ 서버 등록** → 주소·SSH 포트 → 노드가 보낸 호스트 키 지문을 노드에서 본 값(`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`)과 비교 →
+서버 이름·접속 계정(노드 관리자)·보호 계정(쉼표 구분, LAC 가 그 노드에서 잠그거나 지우거나 바꾸지 않을 사람 계정 - 접속 계정은 자동 보호) → 등록.
+등록 직후 노드 점검 결과(운영체제·python 버전·계정과 그룹·sudo 가능·저널 읽기)가 나옵니다. 보호 계정은 서버 카드의 **보호 계정 수정**으로 나중에 고칩니다.
 
-중앙 키 (Phase 11): LAC 는 노드에 접속하기 전에 `/var/lib/lac/ssh`(0700)·`id_ed25519`(0600)·`known_hosts`·`hosts.json` 의 소유자(lac)와 권한을 점검하고,
+사용: 메인 서버 목록에서 서버 줄을 누르거나 머리글 서버 선택으로 고르면 왼쪽 메뉴의 화면이 그 서버를 조회·변경합니다. TUI 는 `H` 키.
+노드를 고른 동안 위험 작업 확인 창 맨 위에 서버 이름이 크게 나오고, 이름을 입력해야 하는 작업(삭제 등)은 **서버 이름도** 입력해야 합니다.
+
+노드 기록: 노드의 저널 `journalctl -t lac-remote` 에 모든 호출이 `rid=<요청 ID>` 와 함께 남습니다 (syslog auth). 중앙 감사 로그의 노드 작업 상세에 같은
+'노드 요청 ID'가 나오므로 `journalctl -t lac-remote | grep rid=<값>` 으로 짝지을 수 있습니다. 노드의 변경 기록은 중앙 감사 로그에 서버 이름·rid 와 함께 남습니다.
+한 노드에 동시에 6개까지 호출하고, 넘으면 3초 기다린 뒤 '노드가 바쁩니다'(`target.busy`)로 거부합니다 (중앙에서 노드별로 셈).
+
+중앙 키: LAC 는 노드에 접속하기 전에 `/var/lib/lac/ssh`(0700)·`id_ed25519`(0600)·`known_hosts`·`hosts.json` 의 소유자(lac)와 권한을 점검하고,
 맞지 않으면 접속하지 않습니다(서버 목록에 경고, `lac.cli check` 의 ssh_key). `install-service.sh` 를 다시 실행하면 바로잡습니다.
-키 교체: 중앙에서 `sudo sh deploy/install-service.sh --rotate-key` (옛 키는 `ssh/retired/` 로, root 전용) → 노드마다 새 공개키로 `install-node.sh` 재실행
-(노드의 authorized_keys 가 새 키 하나로 바뀌어 옛 키는 거부됨). 그 사이 노드는 '연결 안 됨'입니다.
+키 교체: 중앙에서 `sudo sh deploy/install-service.sh --rotate-key` (옛 키는 `ssh/retired/` 로, root 전용) → 노드마다 관리자 계정의 `~/.ssh/authorized_keys` 에서
+옛 키 줄을 새 공개키 줄로 바꿉니다. 그 사이 노드는 '연결 안 됨'입니다.
 
-노드 제거: 노드에서 `sudo sh deploy/uninstall-node.sh [--purge]`. 노드 코드 갱신: 저장소를 갱신해 `install-node.sh` 를 다시 실행 (서버 목록에 '설치본 다름'이 보이면). 설치본 비교는 노드 동작에 쓰이는 코드(collectors.py, lac/ 아래 .py·.json, helper·lac-userjob·lac-gateway)만 봅니다. 화면 파일만 바뀐 갱신은 노드 재설치가 필요 없습니다.
+노드 코드 갱신: 필요 없습니다. 중앙을 갱신하면 다음 호출부터 새 묶음이 갑니다 (설치본 비교·'설치본 다름' 표시는 없앴습니다).
+노드 관리 중단: 관리자 계정의 authorized_keys 에서 중앙 키 줄과 `/etc/sudoers.d/lac-python3` 를 지우고, 서버 목록에서 해제합니다.
+
+**옛 방식(Phase 10~11, 노드에 LAC 설치)에서 옮기기**: 서버 목록에서 계정이 `lac` 인 항목은 이전 안내가 나옵니다.
+1. `deploy/uninstall-node.sh` 하나를 노드에 복사해 `sudo sh uninstall-node.sh --purge` (저장소 불필요). lac 계정·`/var/lib/lac`·`/opt/lac`·helper·lac-userjob·lac-gateway·
+   `/etc/sudoers.d/lac`·`/etc/lac/protected-users` 와, 옛 helper 를 부르던 백업 예약(`/etc/cron.d/lac-backup`, 사본은 `/root/lac-backup.cron.old`)을 지웁니다.
+   백업 설정(`/etc/lac/backup.d`)과 백업 파일(`/var/backups/lac`)은 남깁니다. `--purge` 없이 실행하면 lac 계정과 `/var/lib/lac` 는 남깁니다.
+2. 위의 노드 준비 2·3 을 하고, 서버 목록에서 옛 항목을 해제한 뒤 관리자 계정으로 다시 등록합니다.
+3. 백업 예약이 있었다면 백업 화면에서 그 설정을 한 번 저장하면 예약이 새 방식으로 다시 만들어집니다.
+
+**노드에 생기는 것** (LAC 코드·설정은 남지 않음, 아래는 관리 작업의 결과물):
+
+| 경로·이름 | 언제 | 노드에 두는 이유 |
+|---|---|---|
+| `/tmp/lac-remote-*` (0700) | 호출하는 동안만, `finally` 에서 지움 | 노드에서 실행되는 코드가 쓰는 임시 데이터 디렉터리 |
+| `/run/lac-remote/<유닛>.lac` (root 0600) | systemd 작업이 시작될 때까지 (시작하면 바로 지움) | SSH 가 끊겨도 끝까지 도는 작업(주인 계정 압축·GPG, 백업)에 묶음을 넘김. tmpfs 라 재부팅 시 사라짐 |
+| `/run/lac-userjob/*.json` (root 0600) | 주인 계정 작업 동안 | 작업 인자 (암호는 넣지 않음) |
+| systemd 유닛 `lac-uj-*`, `lac-bk-*`, `lac-pkg-*` 와 그 저널 | 작업 뒤 다음 작업을 시작할 때 정리 | SSH 와 무관하게 실행되고, 중앙이 저널(`units.journal`)로 진행 상황을 다시 읽음 |
+| `/etc/lac/backup.d/*.json`, `/etc/cron.d/lac-backup`, `/var/backups/lac/` | 백업 설정을 만든 동안 | 예약 백업은 중앙과 연결이 없어도 노드 cron 이 실행해야 함 |
+| `/usr/local/libexec/lac/lac-backup-run` (root 0755) | 예약된 백업이 하나라도 있는 동안만 (자동 생성·삭제) | cron 이 부를 실행 파일 (helper 사본) |
+| 관리 대상 자체: 계정·그룹·crontab·ufw 규칙·서비스·패키지·마운트·파일 | 관리자가 바꾼 대로 | 관리 작업의 결과 |
+
+중앙으로 옮긴 것: 감사 기록(노드는 저널에만 rid 를 남기고, 기록 내용은 응답에 실어 중앙에 기록), 보호 계정 목록(등록 정보 → 호출마다 인자로), 동시 실행 제한,
+끝난 작업 결과 기록 여부(`remote_recorded.json`), 무결성 기준선·이력(`/var/lib/lac/integrity/hosts/<서버>/`).
 
 ### 개발 방식 (설치 없이)
 
@@ -195,6 +229,22 @@ sudo sh helper/uninstall.sh                  # helper·sudoers·백업 예약까
 - **감사 사본 (journald)**: 기록마다 요약(관리자·OS 계정·sudo_user·인터페이스·출발지·작업·대상·결과)을 syslog `authpriv`, 태그 `lac-audit` 로 보냅니다. 저널은 root 소유라 LAC 계정이 고칠 수 없습니다. 파라미터·명령·메시지는 보내지 않습니다. `journalctl -t lac-audit` 로 확인합니다.
 - **HTTPS**: 적용하지 않았습니다. 그래서 127.0.0.1 에만 바인딩하고, 원격에서는 SSH 터널로 접속합니다 (`ssh -L 5000:127.0.0.1:5000 <계정>@<서버>`). `LAC_HOST=0.0.0.0` 같은 외부 공개는 승인 없이 쓰지 않습니다.
 
+### 중앙 관리 (Phase 12 무설치)
+
+- **중앙이 뚫리면 노드 root 도 위험합니다.** 노드에 강제 명령(옛 lac-gateway)이 없으므로, 중앙 키를 가진 사람은 노드 관리자 계정으로 아무 명령이나 실행할 수 있고,
+  sudoers 규칙(`NOPASSWD: /usr/bin/python3`)이 있으면 root 로도 실행할 수 있습니다. 노드 보호는 중앙 보호에 달려 있습니다:
+  중앙 키 `/var/lib/lac/ssh`(lac 소유 0700, 키 0600)는 lac 계정만 읽고, 점검이 실패하면 노드에 접속하지 않습니다. 중앙은 127.0.0.1 에만 열고 SSH 터널로 씁니다.
+- **노드 쪽 제한**: 중앙 키는 `from="<중앙 IP>",restrict` 로 그 IP 에서만, 전달·터미널 없이 받습니다. 관리자 본인의 다른 키에는 영향이 없습니다.
+- **원격 명령은 고정 로더 하나**: ssh 명령줄은 늘 `/usr/bin/python3 -I -c '<고정 로더>'` (root 호출은 앞에 `/usr/bin/sudo -n`) 이고, 코드 묶음·작업 이름·인자·rid 는
+  길이를 앞에 붙여 표준입력으로만 보냅니다. 사용자 입력은 명령줄에 들어가지 않습니다. 노드의 실행기는 이름을 조회 등록부(READS)·helper 허용 목록과 대조해 거부하고,
+  깨진 입력은 실행 없이 실패합니다. 묶음은 메모리에서 불러오며(바이트코드도 쓰지 않음) flask 는 불러오지 않습니다.
+- **같은 검증 규칙**: 노드의 변경은 중앙에서 보낸 같은 helper 코드로 실행되므로 보호 계정·시스템 경로·SSH 접속 보호·보호 서비스·보호 패키지 규칙이 지금 서버와 똑같이 적용됩니다.
+  보호 계정은 등록 정보의 목록 + 접속 계정입니다.
+- **엉뚱한 서버 변경 방지**: 변경 요청은 화면이 연 서버 이름(`X-LAC-Host`)이 지금 선택과 다르면 409, 이름 확인 입력이 있는 작업은 노드에서 `confirm_host` 가 서버 이름과
+  같아야 합니다(400). sudo 가 안 되는 노드는 조회 전용(403 `target.read_only`, 버튼 비활성).
+- **SSH 옵션**: BatchMode, StrictHostKeyChecking=yes + LAC 전용 known_hosts(등록 때 확인한 키만), IdentitiesOnly, ForwardAgent·X11·포트 전달 금지, PermitLocalCommand=no,
+  RequestTTY=no, ControlMaster(재사용), 연결 시간 제한. 접속 계정 root 는 등록할 수 없습니다.
+
 ### root helper
 
 변경 기능과 일부 조회(비밀번호 상태, 전체 소켓-프로세스 매핑, root 파일 해시 등)는 root helper 를 거칩니다.
@@ -252,10 +302,12 @@ lac/
     i18n.py                ko/en 번역, 언어 쿠키
     config.py              데이터 디렉터리(LAC_HOME, 기본 ~/.config/lac, 운영 /var/lib/lac, 0700) 와 비밀키, VERSION
     context.py             현재 작업 주체(관리자·interface·출발지·언어·대상 서버): 웹은 세션·요청, TUI 는 set_local()
-    target.py              대상 서버 (Phase 9): LocalTarget(지금 서버) / SSHTarget(노드에 ssh → lac-gateway 의 collect·helper)
+    target.py              대상 서버: LocalTarget(지금 서버) / SSHTarget(노드에 ssh → 고정 로더 + 표준입력 묶음, 노드별 동시 실행 제한·점검 캐시)
+    payload.py             노드로 보내는 LAC 묶음(zip)·고정 로더·표준입력 틀 (Phase 12)
+    noflask.py             노드에서 flask 없이 모듈을 불러오기 위한 대용품 (Phase 12)
     hosts.py               서버 목록·등록(ssh-keyscan 지문 확인)·known_hosts·서버 선택·노드 상태, 메인(/) 서버 목록 화면 (Phase 10)
     collect.py             조회 등록부 (Phase 9): collect("users.list") 등 - 지금 서버면 바로, 노드면 노드의 같은 함수. 오류 종류도 그대로 되살림
-  node.py                  노드 조회 실행기 (python3 -m lac.node collect <이름>, 노드 모드: 감사 기록 안 함)
+  remote.py                노드 무설치 실행기 (Phase 12): 이름 검사, collect·helper·probe, 임시 디렉터리 정리, 저널 lac-remote, 감사 기록 중계
   modules/
     registry.py            18개 모듈 정의 (이름, 아이콘 키, Phase, 상태)
     dashboard/ users/ groups/ permissions/ network/ processes/ services/ logs/
@@ -268,14 +320,14 @@ lac/
 helper/
   lac-helper               root helper (sudo 로 실행되는 유일한 프로그램, 독립 실행 Python)
   lac-userjob              압축·해제·GPG 엔진 (LAC 계정 또는 폴더 주인 계정으로)
-  lac-gateway              노드 게이트웨이 (Phase 10): authorized_keys 강제 명령, collect·helper·version 만 통과
   install.sh / uninstall.sh  helper 와 /etc/sudoers.d/lac 설치·제거 (sudo 로 실행)
 deploy/
   install-service.sh       운영 설치 (lac 계정·/opt/lac·/var/lib/lac·helper 재설치·systemd·lac-tui)
   uninstall-service.sh     되돌리기 (--purge 로 데이터·계정까지)
   lac-web.service          systemd 유닛 (User=lac, 127.0.0.1:5000)
   lac-tui                  TUI 실행기 (sudo -u lac)
-  install-node.sh / uninstall-node.sh  노드 설치·제거 (Phase 10)
+  uninstall-node.sh        옛 방식(Phase 10~11) 노드 정리 (단독 실행)
+  verify-node.py           Phase 12 실제 검증 스크립트 (중앙에서 lac 계정으로, 시험 대상 lacverify*)
 tests/                     test_*.py (python3 -m unittest discover -s tests), tui_fake.py
 ```
 
@@ -331,8 +383,9 @@ python3 -m unittest discover -s tests -v
 | 테스트 파일 | 내용 |
 |---|---|
 | test_collectors.py, test_app.py, test_dashboard.py | Phase 1·2 (getent/id·/proc·df·systemctl 대조, 인증, CSRF, 다국어, CSP, 명령 실행 계층) |
-| test_hosts.py | Phase 10: 게이트웨이(collect·helper 만 exec, 셸·주입·scp·rsync 등 거부와 기록, root 실행 거부, 코드 요약값이 중앙과 같은 방법), 지문 계산이 ssh-keygen 과 같음, 키 스캔(ed25519 우선·없으면 연결 불가·잘못된 주소 거부), 등록(지문 확인 필수·확인 뒤 키가 바뀌면 거부·같은 이름/주소 거부·known_hosts 0600·감사), 서버 선택(노드 조회는 노드에서·변경 요청 403·원격 표시·삭제된 서버는 local 로), 노드 상태(연결·설치본 비교·연결 불가), 통합 검색 캐시 서버별, 설치 스크립트 핵심 항목·문법 |
-| test_hosts.py (Phase 11) | 게이트웨이 요청 ID(기록·떼어 냄·잘못된 형식 거부)·helper 는 notice·자리 없음 → target.busy·자리 6개 잠금과 해제·자리 파일을 못 만들면 막지 않음, 설치본 비교가 화면·TUI 변경을 무시하고 노드 코드 변경은 감지(중앙·게이트웨이 같은 값), 중앙 키 점검(권한·디렉터리·known_hosts·링크·없음) → 접속 안 함·서버 목록·자가 점검 표시, 혼잡·실패 기록과 성공 시 초기화 |
+| test_hosts.py | Phase 10~12: 지문 계산이 ssh-keygen 과 같음, 키 스캔(ed25519 우선·없으면 연결 불가·잘못된 주소 거부), 등록(지문 확인 필수·확인 뒤 키가 바뀌면 거부·같은 이름/주소 거부·접속 계정 필수·root 거부·보호 계정 검사·known_hosts 0600·감사), 보호 계정 수정, 옛 방식 항목 판정, 중앙 키 점검(권한·디렉터리·known_hosts·링크·없음) → 접속 안 함, 노드별 동시 실행 제한 → target.busy, 서버 선택(노드 조회·변경, 서버 이름 헤더 불일치 409, sudo 없는 노드는 조회 전용 403, 삭제된 서버는 local 로), 노드 상태(점검 결과·조회 전용·옛 방식), 통합 검색 캐시 서버별, 배포·정리 스크립트(노드 설치 스크립트·게이트웨이 없음) |
+| test_remote.py | Phase 12: 묶음 내용(조회 함수 모두 포함·중앙 전용·화면 파일 제외)·캐시·고정 원격 명령, 로더가 메모리에서 조회, 허용되지 않은 이름·깨진 표준입력 거부, 점검(probe), flask 없이 모든 조회 실행, 바이트코드·남은 파일 없음, 작업용 스풀 파일·명령, 노드용 helper 설정 |
+| test_phase12.py | Phase 12: 감사 기록 중계(중앙에 서버 이름·rid·중앙 관리자, 끝난 작업 결과는 한 번만), 노드 helper 규칙(보호 계정·시스템 경로·SSH 보호·허용 목록), 노드 프로세스 종료·주인 계정 작업·압축이 중앙 파일을 건드리지 않음, 무결성 해시 같음·서버별 기준선·검사·스캔, 확인 창 서버 이름, TUI 서버 선택·노드 삭제는 서버 이름 입력·조회 전용 노드·목록도 노드에서 읽음, TUI·변경 함수 안의 조회가 대상 서버로 |
 | test_target.py | Phase 9: ssh 인자(BatchMode·호스트 키 고정·전용 키·전달 금지·포트·계정), 잘못된 서버 설정 거부, 조회 등록부(모든 함수 존재·모르는 이름·`_` 인자 거부·라우트가 등록 함수를 직접 부르지 않음), 오류 종류 되살리기, **가짜 ssh 노드와 지금 서버의 응답 비교**(사용자·그룹·상세·없는 사용자 404·경로 목록·권한·패키지·오류 응답), 연결 불가·호스트 키 불일치 502, 노드는 감사 기록 안 남김, 변경·root 조회가 노드 helper 로 가고 감사에 서버 이름(성공·거부·연결 실패), 비밀 값은 명령줄에 없음, 감사 host 필터·내보내기 열 순서 유지, 작업 기록 host |
 | test_userjob.py | lac-userjob 독립 실행(압축·목록·해제·덮어쓰기 거부·오류 코드·GPG 왕복과 실행 계정 ~/.gnupg 미변경), helper 규칙(소유자 다름·root 소유·/proc·잘못된 암호 줄바꿈 거부, 링크 해석, systemd-run 인자·시간 제한, 명령 기록에 암호 없음, 잘못된 유닛 이름), LAC 쪽 경로 선택(lac 이 접근 가능하면 직접, 아니면 주인 계정, helper 없으면 기존 오류), 저널 추적(결과·오류·결과 없음), 감사 run_as, 선택기 UID 범위 |
 | test_picker.py | helper fs.list(내용 미노출·1,000개 제한·/proc 등과 링크 우회 거부·없는 경로·파일 거부), /api/fs/list(로그인 필요·LAC 권한 r/w 표시·읽을 수 없으면 helper·상위에 못 들어가는 경로를 '없음'으로 보지 않음·오류 코드), 권한 화면의 helper 대체 조회, 화면별 선택기 연결(LAC 권한 작업만 자물쇠), 백업 허용 위치가 helper 규칙과 같은지 |
@@ -412,9 +465,12 @@ ss -ltn | grep 5000                                             # 127.0.0.1 만
 
 | 항목 | 상태 | 이유 |
 |---|---|---|
-| 노드(원격 서버) 변경 | **Phase 12 예정** | 노드를 고른 동안 변경 요청은 403(`target.read_only`), 버튼 비활성화. 변경 전 확인 조회·LAC 작업·노드 작업 완료 기록을 노드 기준으로 바꾼 뒤 열 예정 |
-| TUI 서버 선택 | **미제공** | TUI 는 지금 서버만 다룸 |
-| 노드에서 중앙 데이터 화면 | 중앙 기준 | 감사 로그·명령어 가이드·LAC 작업 이력·무결성 기준선은 노드를 골라도 중앙 데이터 |
+| 노드 변경 | sudo 가 되는 노드만 | sudoers 규칙이 없으면 조회 전용. 실제 검증은 서비스 함수로 시험 계정·그룹·crontab·ufw 규칙·압축/해제·백업까지 (웹·TUI 화면 조작으로는 미검증) |
+| 노드 IP·DNS 변경, 방화벽 켜기·끄기, 전체 업그레이드 | **실제 실행 미검증** | 접속이 끊기거나 되돌리기 어려워 노드에서도 실행해 보지 않음 (입력 검증·실행 계획은 지금 서버와 같은 코드) |
+| 노드 파일 작업 | 일반 사용자 소유 경로만 | 노드의 압축·해제·GPG 는 늘 경로 주인 계정의 systemd 작업으로 (root 소유 경로·`/tmp` 바로 아래 거부, 지금 서버의 helper 규칙과 같음) |
+| 노드 무결성 루트 전체 스캔 | 한 번의 SSH 호출 | 오래 걸리는 스캔 도중 연결이 끊기면 실패 (읽기 전용이라 다시 실행하면 됨) |
+| 노드 호출 기록의 출발지 | `from=-` (root 호출) | sudo 가 SSH_CLIENT 환경 변수를 지우므로 root 호출 줄에는 출발지가 없음. 계정은 `user=<SUDO_USER>` 로 남음 |
+| 노드에서 중앙 데이터 화면 | 중앙 기준 | 감사 로그·명령어 가이드·LAC 작업 이력은 노드를 골라도 중앙 데이터 (무결성 기준선은 서버별) |
 | 변경 기능 전체 | helper 필요 (현재 서버에는 설치됨) | helper 가 없는 환경에서는 버튼 비활성화, API 는 `priv.unavailable`(403) |
 | Network IP·DNS 변경 | **실제 실행 미검증** | SSH 접속이 끊길 위험이 있어 입력 검증·실행 계획만 테스트. 콘솔 접근이 가능할 때 확인 권장 |
 | 다른 계정 프로세스 종료 | 시험 프로세스로만 확인 | helper 경유 신호 전송은 guru 소유 시험 프로세스로 검증 (다른 계정 프로세스는 종료해 보지 않음) |

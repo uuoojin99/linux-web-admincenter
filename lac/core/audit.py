@@ -58,8 +58,8 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
            message: str | None = None, host: str | None = None, rid: str | None = None) -> dict:
     """result: 'success' | 'failure' | 'denied'. interface·host 를 생략하면 lac.core.context 의 값.
 
-    host: 작업이 향한 서버 ('local' = 지금 서버). 노드 모드(lac.node)에서는 기록하지 않는다 - 중앙이 기록한다.
-    rid : 노드 호출의 요청 ID (Phase 11). 노드 저널의 'lac-gateway ... rid=<값>' 과 같은 값이다.
+    host: 작업이 향한 서버 ('local' = 지금 서버). 노드 모드(lac.remote)에서는 쓰지 않고 응답에 실어 보낸다 - 중앙이 기록한다.
+    rid : 노드 호출의 요청 ID (Phase 11). 노드 저널의 'lac-remote rid=<값>' 과 같은 값이다.
     """
     from . import context
     if interface is None:
@@ -83,7 +83,12 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
     }
     if rid:
         entry["rid"] = rid
-    if context.node_mode():
+    if context.node_mode():   # 노드 무설치 실행: 기록하지 않고 응답에 실어 중앙으로 (Phase 12, lac.remote.relay)
+        try:
+            from lac import remote
+            remote.relay(entry)
+        except ImportError:   # pragma: no cover
+            pass
         return entry
     line = json.dumps(entry, ensure_ascii=False) + "\n"
     with _locked():
