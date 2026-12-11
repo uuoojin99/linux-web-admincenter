@@ -375,6 +375,10 @@ class DeployTest(unittest.TestCase):
             Path(d, ".source").write_text(repo + "\n")
             with mock.patch.object(lac, "PROJECT_DIR", d):   # 운영 설치(/opt/lac), 저장소가 남아 있음
                 self.assertEqual(lac.install_command(), f"cd {repo} && sudo sh deploy/install-service.sh")
+            with mock.patch.object(lac.Path if hasattr(lac, "Path") else Path, "is_file",
+                                   side_effect=PermissionError(13, "Permission denied")), \
+                    mock.patch.object(lac, "PROJECT_DIR", d):   # lac 계정이 관리자 홈(0750)을 못 봄 → 500 이 아니라 안내
+                self.assertEqual(lac.install_command(), f"cd {repo} && sudo sh deploy/install-service.sh")
             Path(d, ".source").write_text("/nonexistent-src\n")
             with mock.patch.object(lac, "PROJECT_DIR", d):   # 저장소를 지웠음 → 설치본으로 재설치
                 self.assertEqual(lac.install_command(), "sudo lac repair")

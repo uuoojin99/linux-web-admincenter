@@ -35,8 +35,13 @@ def install_command() -> str:
         src = (root / ".source").read_text(encoding="utf-8").strip()
     except OSError:
         src = None
-    if src and Path(src, "deploy", "install-service.sh").is_file():
-        return f"cd {src} && sudo sh deploy/install-service.sh"
+    if src:
+        try:
+            exists = Path(src, "deploy", "install-service.sh").is_file()
+        except OSError:   # 서비스 계정(lac)은 관리자 홈(0750) 안을 볼 수 없다 → 있다고 보고 그 저장소를 안내
+            exists = True
+        if exists:
+            return f"cd {src} && sudo sh deploy/install-service.sh"
     if src is not None or str(root) == INSTALL_DIR:
         return "sudo lac repair"
     return f"cd {PROJECT_DIR} && sudo sh helper/install.sh"
