@@ -21,7 +21,7 @@ from flask import (Blueprint, abort, jsonify, redirect, render_template, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from . import audit, lockout
-from .config import lac_home, write_private
+from .config import admin_hint, lac_home, write_private
 from .i18n import safe_next, t
 
 bp = Blueprint("auth", __name__)
@@ -151,7 +151,7 @@ def login():
             lockout.fail(f"web:{ip}")
             error = t("auth.failed")
             audit.record("auth.login", "failure", user=username or None, source=ip)
-    return render_template("login.html", error=error, has_admin=has_admin(),
+    return render_template("login.html", error=error, has_admin=has_admin(), admin_hint=admin_hint(),
                            next=safe_next(request.args.get("next"))), (401 if error else 200)
 
 

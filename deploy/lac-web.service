@@ -1,7 +1,7 @@
-# LAC (Linux Administration Center) 웹 서비스 - deploy/install-service.sh 가 설치한다.
+# LAC (Linux Administration Center) 웹 서비스 - install.sh (deploy/install-service.sh) 가 설치한다.
 # 전용 계정 lac 으로 실행하고, root 작업은 sudoers 로 허용된 helper 하나만 쓴다.
 [Unit]
-Description=Linux Administration Center (web, 127.0.0.1:5000)
+Description=Linux Administration Center (web)
 After=network.target
 
 [Service]
@@ -14,6 +14,8 @@ Environment=LAC_HOST=127.0.0.1
 Environment=LAC_PORT=5000
 Environment=LANG=C.UTF-8
 Environment=PYTHONDONTWRITEBYTECODE=1
+# 포트 등 바꿀 값은 여기에 (install.sh --port 가 씀). 같은 이름이면 위 Environment 보다 우선
+EnvironmentFile=-/etc/default/lac-web
 ExecStart=/usr/bin/python3 /opt/lac/app.py
 Restart=on-failure
 RestartSec=3

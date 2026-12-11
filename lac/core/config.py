@@ -9,7 +9,14 @@ import os
 import secrets
 from pathlib import Path
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
+INSTALL_DIR = "/opt/lac"   # install.sh 가 코드를 두는 곳
+
+
+def admin_hint(name: str = "admin") -> str:
+    """관리자 계정 만들기 안내 명령: 운영 설치면 lac 명령, 저장소에서 바로 실행하면 CLI 모듈."""
+    here = str(Path(__file__).resolve().parent.parent.parent)
+    return f"sudo lac passwd {name}" if here == INSTALL_DIR else f"python3 -m lac.cli set-password {name}"
 
 
 def lac_home() -> Path:

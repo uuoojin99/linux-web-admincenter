@@ -30,7 +30,8 @@ def main() -> None:
         print(f"[경고] {host} 에 바인딩합니다. 외부에서 접속 가능하며 HTTPS 가 적용되지 않습니다.",
               file=sys.stderr)
     if not auth.has_admin():
-        print("[안내] 관리자 계정이 없습니다. 먼저 실행하세요: python3 -m lac.cli set-password admin",
+        from lac.core.config import admin_hint
+        print(f"[안내] 관리자 계정이 없습니다. 먼저 실행하세요: {admin_hint()}",
               file=sys.stderr)
     server = choose_server()
     if server == "waitress":

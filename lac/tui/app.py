@@ -22,7 +22,7 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
 from lac.core import audit, auth, context, lockout
-from lac.core.config import VERSION
+from lac.core.config import VERSION, admin_hint
 from lac.core.i18n import CATALOGS, LANGS, t
 
 from .term import clip, pad, width
@@ -205,7 +205,7 @@ class App(Dialogs):
     # ---------------------------------------------------------------- 로그인
     def login(self) -> bool:
         if not auth.has_admin():
-            self.message(self.t("tui.title"), [self.t("tui.no_admin"), "", "python3 -m lac.cli set-password admin"],
+            self.message(self.t("tui.title"), [self.t("tui.no_admin"), "", admin_hint()],
                          kind="err")
             return False
         error = self.notice[0] if self.notice[1] == "warn" else None

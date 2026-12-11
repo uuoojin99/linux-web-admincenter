@@ -27,7 +27,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from lac.core import auth
     if not auth.has_admin():
-        print("[안내] 관리자 계정이 없습니다. 먼저 실행하세요: python3 -m lac.cli set-password admin", file=sys.stderr)
+        from lac.core.config import admin_hint
+        print(f"[안내] 관리자 계정이 없습니다. 먼저 실행하세요: {admin_hint()}", file=sys.stderr)
         return 1
 
     import curses

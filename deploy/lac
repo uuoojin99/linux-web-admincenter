@@ -1,0 +1,183 @@
+#!/bin/sh
+# LAC 관리 명령 - install.sh 가 /usr/local/bin/lac 로 설치한다. 'lac help' 로 사용법.
+# root 가 필요한 하위 명령은 sudo 로 다시 실행하고, LAC 데이터를 읽는 명령은 서비스 계정 lac 으로 실행한다.
+set -eu
+
+APP=/opt/lac
+DATA=/var/lib/lac
+ACCOUNT=lac
+DEFAULTS=/etc/default/lac-web
+REPO_DEFAULT=uuoojin99/linux-web-admincenter
+
+die() { echo "lac: $*" >&2; exit 1; }
+
+installed() { [ -f "$APP/app.py" ] || die "LAC 가 설치되어 있지 않습니다. 저장소에서 'sudo sh install.sh' 를 실행하세요."; }
+
+as_root() {   # 이 스크립트를 root 로 다시 실행
+    if [ "$(id -u)" != 0 ]; then
+        command -v sudo >/dev/null 2>&1 || die "root 권한이 필요합니다."
+        exec sudo -- "$0" "$@"
+    fi
+}
+
+as_lac() {    # 서비스 계정 lac 으로 python3 -m lac.cli 실행 (웹과 같은 데이터)
+    installed
+    if [ "$(id -un)" = "$ACCOUNT" ]; then
+        exec env LAC_HOME="$DATA" PYTHONPATH="$APP" PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m lac.cli "$@"
+    fi
+    cd /
+    exec sudo -u "$ACCOUNT" -- env HOME="$DATA" LAC_HOME="$DATA" PYTHONPATH="$APP" PYTHONDONTWRITEBYTECODE=1 \
+        LANG="${LANG:-C.UTF-8}" /usr/bin/python3 -m lac.cli "$@"
+}
+
+port() {
+    p=$(sed -n 's/^LAC_PORT=\([0-9]*\)$/\1/p' "$DEFAULTS" 2>/dev/null | tail -n 1)
+    echo "${p:-5000}"
+}
+
+server_ip() {
+    hostname -I 2>/dev/null | awk '{print $1}'
+}
+
+show_url() {
+    p=$(port)
+    ip=$(server_ip)
+    echo "웹 주소 : http://127.0.0.1:$p   (이 서버 안에서만 열림)"
+    echo "원격 접속: 내 PC 에서  ssh -L $p:127.0.0.1:$p $(id -un 2>/dev/null || echo '<계정>')@${ip:-<서버 IP>}"
+    echo "           실행 뒤 브라우저로 http://127.0.0.1:$p"
+}
+
+with_scripts() {   # /opt/lac 의 설치·제거 스크립트를 임시 폴더에 복사해 실행 (실행 중 /opt/lac 를 바꾸므로)
+    tmp=$(mktemp -d /tmp/lac-run.XXXXXX)
+    cp -r "$APP/." "$tmp/"
+    rm -f "$tmp/.source"
+    script=$1; shift
+    rc=0
+    LAC_SOURCE="${LAC_SOURCE-}" sh "$tmp/$script" "$@" || rc=$?
+    rm -rf "$tmp"
+    return $rc
+}
+
+fetch() {     # fetch <repo> <ref> <폴더> : GitHub 에서 소스 묶음을 받아 풂
+    url="https://codeload.github.com/$1/tar.gz/$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$url" | tar -xz -C "$3" --strip-components=1
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO- "$url" | tar -xz -C "$3" --strip-components=1
+    else
+        die "curl 또는 wget 이 필요합니다."
+    fi
+}
+
+usage() {
+    cat <<'EOF'
+사용법: lac <명령>
+
+  상태·접속
+    status              서비스 상태와 접속 주소
+    url                 웹 주소와 SSH 터널 명령
+    tui                 터미널 화면(TUI) 실행
+    logs [-f]           서비스 로그 (-f: 계속 보기)
+    audit [-n 20]       최근 감사 기록
+
+  관리자 계정
+    passwd [이름]       관리자 계정 만들기·비밀번호 바꾸기 (기본 admin)
+    admins              관리자 계정 목록
+
+  서비스
+    start | stop | restart
+
+  유지 보수
+    check               읽기 전용 점검 (설치·권한·helper·조회)
+    key                 중앙 SSH 공개키 (노드 등록에 사용)
+    update [브랜치]     GitHub 에서 최신 코드를 받아 다시 설치 (데이터 유지)
+    repair [--rotate-key]  설치된 코드로 다시 설치 (권한·helper 바로잡기, 키 교체)
+    port <번호>         웹 포트 바꾸기
+    uninstall [--purge] 제거 (--purge: 관리자 계정·감사 기록 등 데이터까지)
+    version             설치된 버전
+EOF
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+    help|-h|--help)
+        usage ;;
+    version|-V|--version)
+        installed
+        /usr/bin/python3 -c "import sys; sys.path.insert(0, '$APP'); from lac.core.config import VERSION; print('LAC', VERSION)" ;;
+    status)
+        installed
+        systemctl --no-pager status lac-web.service 2>/dev/null | sed -n '1,4p' || true
+        echo
+        show_url ;;
+    url)
+        show_url ;;
+    tui)
+        exec /usr/local/bin/lac-tui "$@" ;;
+    logs)
+        if [ "${1:-}" = "-f" ]; then exec journalctl -u lac-web -f; fi
+        exec journalctl -u lac-web --no-pager -n 50 ;;
+    audit)
+        as_lac audit "$@" ;;
+    passwd)
+        as_lac set-password "${1:-admin}" ;;
+    admins)
+        as_lac list-admins ;;
+    check)
+        as_lac check "$@" ;;
+    key)
+        installed
+        if [ "$(id -u)" = 0 ] || [ "$(id -un)" = "$ACCOUNT" ]; then
+            cat "$DATA/ssh/id_ed25519.pub"
+        else
+            sudo -u "$ACCOUNT" -- cat "$DATA/ssh/id_ed25519.pub"
+        fi ;;
+    start|stop|restart)
+        as_root "$cmd" "$@"
+        installed
+        systemctl "$cmd" lac-web.service
+        [ "$cmd" = stop ] || { sleep 1; systemctl --no-pager status lac-web.service | sed -n '1,3p'; } ;;
+    port)
+        as_root port "$@"
+        installed
+        [ -n "${1:-}" ] || { echo "지금 포트: $(port)"; exit 0; }
+        export LAC_PORT="$1"
+        with_scripts deploy/install-service.sh ;;
+    repair)
+        as_root repair "$@"
+        installed
+        with_scripts deploy/install-service.sh "$@" ;;
+    update)
+        as_root update "$@"
+        installed
+        repo=${LAC_REPO:-$(cat "$APP/.repo" 2>/dev/null || echo "$REPO_DEFAULT")}
+        ref=${1:-main}
+        tmp=$(mktemp -d /tmp/lac-update.XXXXXX)
+        echo "받는 중: github.com/$repo ($ref)"
+        if ! fetch "$repo" "$ref" "$tmp"; then rm -rf "$tmp"; die "소스를 받지 못했습니다: github.com/$repo ($ref)"; fi
+        [ -f "$tmp/install.sh" ] || { rm -rf "$tmp"; die "받은 소스에 install.sh 가 없습니다."; }
+        rc=0
+        LAC_SOURCE="" LAC_REPO="$repo" sh "$tmp/install.sh" --no-admin || rc=$?
+        rm -rf "$tmp"
+        exit $rc ;;
+    uninstall)
+        as_root uninstall "$@"
+        installed
+        if [ "${1:-}" = "--purge" ]; then
+            echo "관리자 계정·감사 기록·등록한 서버·중앙 SSH 키(/var/lib/lac)와 /etc/lac 까지 지웁니다."
+        else
+            echo "LAC 프로그램을 지웁니다. 데이터(/var/lib/lac)는 남깁니다 (다시 설치하면 이어서 씀)."
+        fi
+        if [ -t 0 ]; then
+            printf "계속할까요? [y/N] "
+            read -r ans
+            case "$ans" in y|Y|yes|YES) ;; *) echo "취소했습니다."; exit 1 ;; esac
+        fi
+        with_scripts deploy/uninstall-service.sh "$@" ;;
+    *)
+        echo "알 수 없는 명령: $cmd" >&2
+        usage >&2
+        exit 2 ;;
+esac

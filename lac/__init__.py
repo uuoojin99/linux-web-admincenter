@@ -16,7 +16,7 @@ from werkzeug.exceptions import HTTPException
 
 import collectors
 from lac.core import auth, fs, hosts, i18n, jobs, privilege, runner, search
-from lac.core.config import VERSION, secret_key
+from lac.core.config import INSTALL_DIR, VERSION, secret_key
 from lac.core.target import TargetError
 from lac.modules.registry import BY_ID, MODULES
 
@@ -24,17 +24,22 @@ PROJECT_DIR = str(__import__("pathlib").Path(__file__).resolve().parent.parent)
 
 
 def install_command() -> str:
-    """helper (재)설치 안내 명령. 운영 설치(/opt/lac)는 install-service.sh 가 남긴 .source(저장소 위치)를 쓴다.
+    """helper (재)설치 안내 명령.
 
-    운영 설치에서 helper/install.sh 를 그냥 실행하면 sudoers 대상이 사람 계정으로 돌아가므로 install-service.sh 를 안내한다.
+    운영 설치(/opt/lac)에서 helper/install.sh 를 그냥 실행하면 sudoers 대상이 사람 계정으로 돌아가므로 다시 설치를 안내한다:
+    install.sh 가 남긴 .source(저장소 위치)가 아직 있으면 그 저장소의 install-service.sh, 없으면(한 줄 설치) 'sudo lac repair'.
     """
     from pathlib import Path
-    marker = Path(PROJECT_DIR) / ".source"
+    root = Path(PROJECT_DIR)
     try:
-        src = marker.read_text(encoding="utf-8").strip()
+        src = (root / ".source").read_text(encoding="utf-8").strip()
     except OSError:
-        return f"cd {PROJECT_DIR} && sudo sh helper/install.sh"
-    return f"cd {src or '<저장소>'} && sudo sh deploy/install-service.sh"
+        src = None
+    if src and Path(src, "deploy", "install-service.sh").is_file():
+        return f"cd {src} && sudo sh deploy/install-service.sh"
+    if src is not None or str(root) == INSTALL_DIR:
+        return "sudo lac repair"
+    return f"cd {PROJECT_DIR} && sudo sh helper/install.sh"
 
 
 def create_app(config: dict | None = None) -> Flask:

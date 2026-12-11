@@ -14,7 +14,7 @@ import time
 import urllib.request
 
 from . import privilege
-from .config import lac_home
+from .config import admin_hint, lac_home
 
 SKIP = {"audit.api_export", "compression.api_list", "packages.api_search", "search.api_search", "scheduler.api_preview"}  # 인자 필요·파일 응답
 
@@ -36,7 +36,7 @@ def check(*, port: int | None = None, api: bool = True) -> list[tuple]:
     out.append(_item(not loose, "data_files", ", ".join(loose) or "0600"))
     from . import auth
     admins = list(auth.load_admins())
-    out.append(_item(bool(admins), "admins", ", ".join(admins) or "없음: python3 -m lac.cli set-password <이름>"))
+    out.append(_item(bool(admins), "admins", ", ".join(admins) or "없음: " + admin_hint("<이름>")))
 
     from . import hosts   # 중앙 관리 SSH 키 (Phase 11) - 노드를 등록했을 때만 필수
     bad = hosts.key_check()

@@ -7,8 +7,7 @@
   {% if not has_admin %}
   <div class="notice">
     <p>{{ t('auth.no_admin') }}</p>
-    <pre>cd ~/linux-web-admin
-python3 -m lac.cli set-password admin</pre>
+    <pre>{{ admin_hint }}</pre>
   </div>
   {% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}

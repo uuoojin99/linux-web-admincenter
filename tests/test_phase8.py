@@ -249,6 +249,15 @@ class ParityTest(Base):
 
 
 # ------------------------------------------------------------------ 화면 설정: 메뉴 한글·접기, 다크 모드, 모달 배경 닫기
+def _set_cookie(client, key, value):
+    """Werkzeug 2.0~2.2 (server_name, key, value) 와 2.3+ (key, value, domain=) 둘 다 지원."""
+    import inspect
+    if "server_name" in inspect.signature(client.set_cookie).parameters:
+        client.set_cookie("localhost", key, value)
+    else:
+        client.set_cookie(key, value, domain="localhost")
+
+
 class UiPrefsTest(Base):
     def nav(self, html):
         return re.findall(r'<span class="nav-text">([^<]+)</span>', html)
@@ -277,13 +286,13 @@ class UiPrefsTest(Base):
         # 다크 모드 버튼은 언어 전환 버튼 바로 옆
         self.assertLess(html.index("lang-toggle"), html.index("theme-toggle"))
         self.assertLess(html.index("theme-toggle"), html.index('id="user-menu"'))
-        self.c.set_cookie("localhost", "lac_theme", "dark")
-        self.c.set_cookie("localhost", "lac_nav", "collapsed")
+        _set_cookie(self.c, "lac_theme", "dark")
+        _set_cookie(self.c, "lac_nav", "collapsed")
         html = self.c.get("/").get_data(as_text=True)
         self.assertIn('data-theme="dark"', html)
         self.assertIn('class="nav-collapsed"', html)
         self.assertIn('aria-expanded="false"', html)
-        self.c.set_cookie("localhost", "lac_theme", '"><script>x</script>')   # 허용 값만 반영
+        _set_cookie(self.c, "lac_theme", '"><script>x</script>')   # 허용 값만 반영
         html = self.c.get("/").get_data(as_text=True)
         self.assertNotIn("data-theme=", html)
         self.assertNotIn("<script>x", html)
@@ -350,7 +359,7 @@ class DeployTest(unittest.TestCase):
     def test_install_script_essentials(self):
         s = (ROOT / "deploy" / "install-service.sh").read_text()
         for must in ("--shell /usr/sbin/nologin", "systemd-journal", 'helper/install.sh" "$ACCOUNT"',
-                     "/etc/lac/protected-users", "-m 0700", "127.0.0.1:5000", "compileall", '"$SRC/helper" "$NEW/"'):
+                     "/etc/lac/protected-users", "-m 0700", "LAC_HOST=127.0.0.1", "compileall", '"$SRC/helper" "$NEW/"'):
             self.assertIn(must, s)
         self.assertNotIn("0.0.0.0", s)
 
@@ -360,10 +369,18 @@ class DeployTest(unittest.TestCase):
         with mock.patch.object(lac, "PROJECT_DIR", "/nonexistent-x"):
             self.assertIn("helper/install.sh", lac.install_command())
         import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            Path(d, ".source").write_text("/home/someone/lac-src\n")
-            with mock.patch.object(lac, "PROJECT_DIR", d):   # 운영 설치(/opt/lac)
-                self.assertEqual(lac.install_command(), "cd /home/someone/lac-src && sudo sh deploy/install-service.sh")
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as repo:
+            Path(repo, "deploy").mkdir()
+            Path(repo, "deploy", "install-service.sh").write_text("")
+            Path(d, ".source").write_text(repo + "\n")
+            with mock.patch.object(lac, "PROJECT_DIR", d):   # 운영 설치(/opt/lac), 저장소가 남아 있음
+                self.assertEqual(lac.install_command(), f"cd {repo} && sudo sh deploy/install-service.sh")
+            Path(d, ".source").write_text("/nonexistent-src\n")
+            with mock.patch.object(lac, "PROJECT_DIR", d):   # 저장소를 지웠음 → 설치본으로 재설치
+                self.assertEqual(lac.install_command(), "sudo lac repair")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(lac, "PROJECT_DIR", d), \
+                mock.patch.object(lac, "INSTALL_DIR", d):   # 한 줄 설치 (/opt/lac, .source 없음)
+            self.assertEqual(lac.install_command(), "sudo lac repair")
         self.assertIn('.source"', (ROOT / "deploy" / "install-service.sh").read_text())
 
     def test_selfcheck_is_read_only(self):
