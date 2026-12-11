@@ -119,6 +119,10 @@
     </nav>
     {% endif %}
     <main>
+      {% if current_user and lac_channel == 'tailscale' %}
+      <div class="remote-banner channel-banner" role="note"><b>{{ t('remote.banner') }}</b>
+        <span>{{ t('remote.banner_note') }}</span></div>
+      {% endif %}
       {% if current_user and lac_host != 'local' and request.endpoint != 'hosts.page' %}
       <div class="remote-banner" role="note"><b>{{ t('hosts.remote_banner', name=lac_host) }}</b>
         <span>{{ t('hosts.remote_banner_note' if lac_host_writable else 'hosts.remote_banner_read_only') }}</span></div>

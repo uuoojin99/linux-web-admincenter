@@ -50,17 +50,37 @@ done
 
 # 포트: 환경 변수 > 기존 설정 파일 > 5000. 웹은 항상 127.0.0.1 에만 연다 (원격은 SSH 터널)
 OLD_PORT=$(sed -n 's/^LAC_PORT=\([0-9]*\)$/\1/p' "$DEFAULTS" 2>/dev/null | tail -n 1)
+# 외부 입구 (Phase 13, lac remote enable 이 씀): 다시 설치해도 유지. LAC_REMOTE_PORT= (빈 값) 이면 끔
+OLD_RPORT=$(sed -n 's/^LAC_REMOTE_PORT=\([0-9]*\)$/\1/p' "$DEFAULTS" 2>/dev/null | tail -n 1)
+if [ "${LAC_REMOTE_PORT+set}" = set ]; then
+    RPORT=$LAC_REMOTE_PORT
+else
+    RPORT=$(sed -n 's/^LAC_REMOTE_PORT=\([0-9]*\)$/\1/p' "$DEFAULTS" 2>/dev/null | tail -n 1)
+fi
 PORT=${LAC_PORT:-${OLD_PORT:-5000}}
 case "$PORT" in
     ''|*[!0-9]*) echo "포트가 올바르지 않습니다: $PORT" >&2; exit 1 ;;
 esac
 if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then echo "포트가 올바르지 않습니다: $PORT" >&2; exit 1; fi
+case "$RPORT" in
+    '') ;;
+    *[!0-9]*) echo "외부 입구 포트가 올바르지 않습니다: $RPORT" >&2; exit 1 ;;
+    *) if [ "$RPORT" = "$PORT" ] || [ "$RPORT" -lt 1 ] || [ "$RPORT" -gt 65535 ]; then
+           echo "외부 입구 포트가 올바르지 않습니다: $RPORT (웹 포트 $PORT 와 달라야 함)" >&2; exit 1
+       fi ;;
+esac
 
 # 그 포트를 다른 프로그램(개발 서버 등)이 쓰고 있으면 멈춘다. 지금 lac-web 이 쓰는 포트면 괜찮다
 if ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "^(127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]):$PORT\$" \
         && ! { systemctl is-active -q lac-web 2>/dev/null && [ "$PORT" = "${OLD_PORT:-5000}" ]; }; then
     echo "127.0.0.1:$PORT 을 이미 다른 프로그램이 쓰고 있습니다. 그 프로그램을 끄거나 다른 포트를 쓰세요 (예: sudo sh install.sh --port 5080):" >&2
     ss -ltnp 2>/dev/null | grep ":$PORT " >&2 || true
+    exit 1
+fi
+
+if [ -n "$RPORT" ] && ss -ltn 2>/dev/null | awk '{print $4}' | grep -Eq "^(127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]):$RPORT\$" \
+        && ! { systemctl is-active -q lac-web 2>/dev/null && [ "$RPORT" = "$OLD_RPORT" ]; }; then
+    echo "외부 입구 포트 127.0.0.1:$RPORT 을 이미 다른 프로그램이 쓰고 있습니다 (LAC_REMOTE_PORT 를 바꾸세요)." >&2
     exit 1
 fi
 
@@ -76,6 +96,11 @@ if [ -n "$NEED" ]; then
         || { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q $NEED; }
 fi
 /usr/bin/python3 -c 'import flask, waitress; print("flask·waitress 준비됨")'
+# 2단계 인증 등록 때 터미널에 QR 코드를 그린다 (없어도 동작 - 키를 직접 입력). 실패해도 설치는 계속
+if ! /usr/bin/python3 -c 'import qrcode' 2>/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-qrcode \
+        || echo "경고: python3-qrcode 를 설치하지 못했습니다. 2단계 인증 등록 때 QR 대신 키를 직접 입력합니다." >&2
+fi
 
 echo "== 2) 계정 $ACCOUNT"
 if ! id "$ACCOUNT" >/dev/null 2>&1; then
@@ -177,6 +202,9 @@ cat > "$TMPD" <<DEF
 LAC_HOST=127.0.0.1
 LAC_PORT=$PORT
 DEF
+if [ -n "$RPORT" ]; then
+    printf '# 외부 입구 (Tailscale) - lac remote enable/disable 이 관리. 127.0.0.1 에만 열림\nLAC_REMOTE_PORT=%s\n' "$RPORT" >> "$TMPD"
+fi
 install -o root -g root -m 0644 "$TMPD" "$DEFAULTS"
 rm -f "$TMPD"
 install -o root -g root -m 0644 "$SRC/deploy/lac-web.service" "$UNIT"

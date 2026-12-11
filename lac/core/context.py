@@ -55,9 +55,25 @@ def user() -> str | None:
 
 def source() -> str | None:
     if _in_request():
-        from flask import request
-        return request.remote_addr
+        from . import channel as ch   # 외부 입구는 Tailscale 기기 주소 (Phase 13)
+        return ch.client_ip()
     return _local["source"]
+
+
+def channel() -> str:
+    """접속 입구: 'local' (서버 안·SSH 터널·TUI·CLI) 또는 'tailscale' (Phase 13)."""
+    if _in_request():
+        from . import channel as ch
+        return ch.current()
+    return "local"
+
+
+def remote_identity() -> str | None:
+    """외부 입구의 Tailscale 로그인 이름 (기록용)."""
+    if _in_request():
+        from . import channel as ch
+        return ch.identity()
+    return None
 
 
 def interface() -> str:

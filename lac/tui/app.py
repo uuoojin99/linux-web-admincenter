@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
-from lac.core import audit, auth, context, lockout
+from lac.core import audit, auth, context, lockout, totp
 from lac.core.config import VERSION, admin_hint
 from lac.core.i18n import CATALOGS, LANGS, t
 
@@ -225,10 +225,22 @@ class App(Dialogs):
                              message="locked")
                 continue
             if auth.verify(name, res["password"]):
+                method = None
+                if totp.enabled(name):   # Phase 13: 2단계 인증을 등록한 계정은 TUI 에서도 OTP
+                    code = self.prompt(self.t("tui.otp_title"), self.t("tui.otp"), notes=[self.t("tui.otp_intro")])
+                    if code is None:
+                        continue
+                    method = totp.verify(name, code)
+                    if not method:
+                        note_fail(self.source)
+                        error = self.t("auth.otp_failed")
+                        audit.record("auth.login", "failure", user=name, interface="tui", source=self.source,
+                                     message="otp")
+                        continue
                 clear_fails(self.source)
                 self.user = name
                 context.set_local(user=name, interface="tui", source=self.source, lang=self.lang)
-                audit.record("auth.login", "success", **context.who())
+                audit.record("auth.login", "success", **context.who(), message=method)
                 self.last_input = self.clock()
                 self.notify(self.t("tui.welcome", user=name), "ok")
                 return True

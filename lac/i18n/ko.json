@@ -2005,5 +2005,21 @@
   "hosts.probe.title": "노드 점검 결과:",
   "hosts.probe.os": "운영체제",
   "hosts.probe.journal_ok": "로그·작업 진행 상황을 읽을 수 있음",
-  "common.saved": "저장했습니다."
+  "common.saved": "저장했습니다.",
+  "auth.remote_notice": "외부 접속(Tailscale)입니다. 2단계 인증을 등록한 관리자만 로그인할 수 있고, 10분 동안 활동이 없으면 로그아웃됩니다.",
+  "auth.otp_intro": "OTP 앱에 표시된 6자리 코드를 입력하세요.",
+  "auth.otp": "인증 코드",
+  "auth.otp_submit": "확인",
+  "auth.otp_recovery_hint": "휴대폰을 쓸 수 없으면 복구 코드(xxxx-xxxx)를 입력하세요. 복구 코드는 한 번만 쓸 수 있습니다.",
+  "auth.otp_restart": "처음부터 다시 로그인",
+  "auth.otp_expired": "인증 시간이 지났습니다. 처음부터 다시 로그인하세요.",
+  "auth.otp_failed": "인증 코드가 올바르지 않습니다.",
+  "auth.no_such_admin": "없는 관리자 계정입니다.",
+  "remote.readonly": "외부 접속(Tailscale)에서는 지금 조회만 할 수 있습니다. 변경은 서버 안이나 SSH 터널로 접속해서 하세요.",
+  "totp.bad_code": "인증 코드가 맞지 않아 등록하지 않았습니다. 휴대폰 시간이 맞는지 확인하고 다시 시도하세요.",
+  "tui.otp_title": "2단계 인증",
+  "tui.otp": "인증 코드",
+  "tui.otp_intro": "OTP 앱의 6자리 코드 또는 복구 코드를 입력하세요.",
+  "remote.banner": "외부 접속 (Tailscale)",
+  "remote.banner_note": "지금은 조회만 할 수 있습니다. 10분 동안 활동이 없으면 로그아웃됩니다."
 }

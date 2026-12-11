@@ -12,10 +12,11 @@ import importlib
 from datetime import timedelta
 
 from flask import Flask, jsonify, render_template, request
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import HTTPException
 
 import collectors
-from lac.core import auth, fs, hosts, i18n, jobs, privilege, runner, search
+from lac.core import auth, channel, fs, hosts, i18n, jobs, privilege, runner, search
 from lac.core.config import INSTALL_DIR, VERSION, secret_key
 from lac.core.target import TargetError
 from lac.modules.registry import BY_ID, MODULES
@@ -47,8 +48,17 @@ def install_command() -> str:
     return f"cd {PROJECT_DIR} && sudo sh helper/install.sh"
 
 
+class _SessionInterface(SecureCookieSessionInterface):
+    """외부 입구(tailscale serve, HTTPS)로 들어온 요청의 세션 쿠키에는 Secure 를 붙인다 (Phase 13).
+    서버 안·SSH 터널(http://127.0.0.1)은 HTTPS 가 아니므로 붙이지 않는다."""
+
+    def get_cookie_secure(self, app):
+        return channel.is_remote() or super().get_cookie_secure(app)
+
+
 def create_app(config: dict | None = None) -> Flask:
     app = Flask(__name__)
+    app.session_interface = _SessionInterface()
     app.config.update(
         SECRET_KEY=secret_key(),
         SESSION_COOKIE_HTTPONLY=True,
@@ -107,6 +117,15 @@ def _placeholder_view(module_id: str):
     return view
 
 
+def _host_values() -> dict:
+    if not auth.current_user():
+        return {"lac_hosts": [], "lac_host": "local"}
+    hv = hosts.template_values()
+    if channel.is_remote():   # 외부 입구(13-1)는 조회 전용: 노드 변경 버튼도 비활성
+        hv["lac_host_writable"] = False
+    return hv
+
+
 def _register_template_context(app: Flask) -> None:
     @app.context_processor
     def inject():
@@ -123,9 +142,11 @@ def _register_template_context(app: Flask) -> None:
             "version": VERSION,
             "project_dir": PROJECT_DIR,
             "install_cmd": install_command(),
-            **(hv := hosts.template_values() if auth.current_user() else {"lac_hosts": [], "lac_host": "local"}),
+            **(hv := _host_values()),
             # 변경 버튼 사용 가능 여부: 지금 서버는 helper, 노드는 sudo 점검 결과 (Phase 12)
-            "priv_available": bool(auth.current_user()) and (
+            "lac_channel": channel.current(),
+            # 외부 입구(Phase 13-1)는 조회 전용 → 변경 버튼 비활성
+            "priv_available": bool(auth.current_user()) and not channel.is_remote() and (
                 bool(hv.get("lac_host_writable")) if hv.get("lac_host", "local") != "local" else privilege.status()["available"]),
             "priv_outdated": bool(auth.current_user()) and privilege.status().get("outdated", False),
         }

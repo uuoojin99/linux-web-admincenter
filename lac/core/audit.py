@@ -81,6 +81,12 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
         "result": result,
         "message": message,
     }
+    ch = context.channel()
+    if ch != "local":   # Phase 13: 외부 입구(tailscale)로 들어온 기록만 표시 (기존 기록·local 은 그대로)
+        entry["channel"] = ch
+        ts_user = context.remote_identity()
+        if ts_user:
+            entry["ts_user"] = ts_user
     if rid:
         entry["rid"] = rid
     if context.node_mode():   # 노드 무설치 실행: 기록하지 않고 응답에 실어 중앙으로 (Phase 12, lac.remote.relay)
@@ -100,7 +106,8 @@ def record(action: str, result: str, *, user: str | None = None, interface: str 
     return entry
 
 
-JOURNAL_FIELDS = ("user", "os_user", "sudo_user", "interface", "source", "action", "target", "result", "host", "rid")
+JOURNAL_FIELDS = ("user", "os_user", "sudo_user", "interface", "channel", "ts_user", "source", "action", "target", "result",
+                  "host", "rid")
 
 
 def _to_journal(entry: dict) -> None:

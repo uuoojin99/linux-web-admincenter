@@ -4,7 +4,7 @@ from datetime import datetime
 
 from flask import Blueprint, Response, jsonify, render_template, request
 
-from lac.core import audit, jobs, ops
+from lac.core import audit, context, jobs, ops
 from lac.core.auth import current_user
 from lac.core.i18n import t
 
@@ -59,7 +59,7 @@ def api_export():
         return ops.bad(str(exc))
     rows = audit.export_rows(f)
     params = {k: request.args.get(k) for k in ("days", "since", "until", *service.FILTER_KEYS) if request.args.get(k)}
-    audit.record("audit.export", "success", user=current_user(), source=request.remote_addr,
+    audit.record("audit.export", "success", user=current_user(), source=context.source(),
                  target=fmt, params=params or None, message=f"{len(rows)} entries")
     name = f"lac-audit-{datetime.now():%Y%m%d-%H%M%S}.{fmt}"
     if fmt == "csv":
@@ -89,6 +89,6 @@ def api_clear_jobs():
     if d.get("confirm") != "clear":
         return ops.bad("common.confirm_mismatch")
     n = jobs.clear_finished()
-    audit.record("jobs.clear", "success", user=current_user(), source=request.remote_addr,
+    audit.record("jobs.clear", "success", user=current_user(), source=context.source(),
                  target="jobs.json", message=f"{n} finished jobs")
     return jsonify(ok=True, cleared=n, commands=[])

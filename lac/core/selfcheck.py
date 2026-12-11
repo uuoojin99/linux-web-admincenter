@@ -23,6 +23,43 @@ def _item(ok: bool | None, name: str, detail: str = "") -> tuple:
     return ("OK" if ok else "WARN" if ok is None else "FAIL", name, detail)
 
 
+DEFAULTS_FILE = "/etc/default/lac-web"
+
+
+def _remote_setting() -> int | None:
+    """외부 입구 포트: 이 프로세스의 환경 변수, 없으면 서비스 설정 파일 (lac check 는 서비스 밖에서 돈다)."""
+    from .channel import remote_port
+    rp = remote_port()
+    if rp is not None:
+        return rp
+    try:
+        for line in open(DEFAULTS_FILE, encoding="utf-8"):
+            k, _, v = line.strip().partition("=")
+            if k == "LAC_REMOTE_PORT" and v.isdigit() and 0 < int(v) < 65536:
+                return int(v)
+    except OSError:
+        pass
+    return None
+
+
+def _remote_item() -> tuple:
+    """외부 접속 (Phase 13): 켜져 있으면 2단계 인증 계정이 있고 입구가 열려 있어야 한다."""
+    import socket
+    from . import auth, totp
+    rp = _remote_setting()
+    if rp is None:
+        return _item(True, "remote", "꺼짐")
+    names = [n for n in auth.load_admins() if totp.enabled(n)]
+    try:
+        with socket.create_connection(("127.0.0.1", rp), timeout=2):
+            listening = True
+    except OSError:
+        listening = False
+    detail = f"127.0.0.1:{rp} {'열림' if listening else '닫힘 (sudo lac restart)'} · 2단계 인증 계정: " \
+             f"{', '.join(names) or '없음 → 외부 로그인 불가 (sudo lac totp <이름>)'}"
+    return _item(bool(names) and listening, "remote", detail)
+
+
 def check(*, port: int | None = None, api: bool = True) -> list[tuple]:
     out = []
     me = pwd.getpwuid(os.geteuid()).pw_name
@@ -37,6 +74,7 @@ def check(*, port: int | None = None, api: bool = True) -> list[tuple]:
     from . import auth
     admins = list(auth.load_admins())
     out.append(_item(bool(admins), "admins", ", ".join(admins) or "없음: " + admin_hint("<이름>")))
+    out.append(_remote_item())
 
     from . import hosts   # 중앙 관리 SSH 키 (Phase 11) - 노드를 등록했을 때만 필수
     bad = hosts.key_check()

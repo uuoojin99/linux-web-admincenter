@@ -2005,5 +2005,21 @@
   "hosts.probe.title": "Node check:",
   "hosts.probe.os": "OS",
   "hosts.probe.journal_ok": "Can read logs and job progress",
-  "common.saved": "Saved."
+  "common.saved": "Saved.",
+  "auth.remote_notice": "Remote access (Tailscale). Only administrators with two-factor authentication can sign in; you are signed out after 10 minutes of inactivity.",
+  "auth.otp_intro": "Enter the 6-digit code shown in your authenticator app.",
+  "auth.otp": "Verification code",
+  "auth.otp_submit": "Verify",
+  "auth.otp_recovery_hint": "If you cannot use your phone, enter a recovery code (xxxx-xxxx). Each recovery code works once.",
+  "auth.otp_restart": "Start over",
+  "auth.otp_expired": "The verification step timed out. Please sign in again.",
+  "auth.otp_failed": "The verification code is not correct.",
+  "auth.no_such_admin": "No such administrator account.",
+  "remote.readonly": "Remote access (Tailscale) is read-only for now. Make changes from the server itself or through an SSH tunnel.",
+  "totp.bad_code": "The code did not match, so nothing was enrolled. Check that your phone's clock is correct and try again.",
+  "tui.otp_title": "Two-factor authentication",
+  "tui.otp": "Verification code",
+  "tui.otp_intro": "Enter the 6-digit code from your authenticator app or a recovery code.",
+  "remote.banner": "Remote access (Tailscale)",
+  "remote.banner_note": "Read-only for now. You are signed out after 10 minutes of inactivity."
 }

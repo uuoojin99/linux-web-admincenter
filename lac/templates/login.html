@@ -10,12 +10,26 @@
     <pre>{{ admin_hint }}</pre>
   </div>
   {% endif %}
+  {% if remote %}<p class="notice remote-notice">{{ t('auth.remote_notice') }}</p>{% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if stage == 'otp' %}
+  <form method="post" action="{{ url_for('auth.login', next=next) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="stage" value="otp">
+    <p>{{ t('auth.otp_intro') }}</p>
+    <label>{{ t('auth.otp') }}<input name="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="9"
+      required autofocus pattern="[0-9 ]{6,7}|[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}"></label>
+    <button class="btn primary" type="submit">{{ t('auth.otp_submit') }}</button>
+    <p class="hint">{{ t('auth.otp_recovery_hint') }}</p>
+  </form>
+  <p><a href="{{ url_for('auth.login', next=next, restart=1) }}">{{ t('auth.otp_restart') }}</a></p>
+  {% else %}
   <form method="post" action="{{ url_for('auth.login', next=next) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>{{ t('auth.username') }}<input name="username" autocomplete="username" required autofocus></label>
     <label>{{ t('auth.password') }}<input name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn primary" type="submit">{{ t('auth.submit') }}</button>
   </form>
+  {% endif %}
 </section>
 {% endblock %}

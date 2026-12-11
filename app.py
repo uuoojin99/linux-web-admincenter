@@ -7,6 +7,9 @@
 웹 서버 (Phase 8): waitress 가 설치되어 있으면 waitress(운영용), 없으면 Flask 개발 서버.
 LAC_SERVER=dev 로 개발 서버를 강제할 수 있다. 운영은 systemd lac-web.service (deploy/).
 
+외부 입구 (Phase 13): LAC_REMOTE_PORT 가 있으면 waitress 가 127.0.0.1:<그 포트> 도 함께 연다.
+tailscale serve 만 이 포트로 넘기고(lac remote enable), LAC 는 이 포트로 들어온 요청을 외부 접속으로 다룬다 (lac/core/channel.py).
+
 애플리케이션 본체는 lac/ 패키지(create_app)에 있다.
 """
 from __future__ import annotations
@@ -33,15 +36,28 @@ def main() -> None:
         from lac.core.config import admin_hint
         print(f"[안내] 관리자 계정이 없습니다. 먼저 실행하세요: {admin_hint()}",
               file=sys.stderr)
+    from lac.core.channel import remote_port
+    rport = remote_port()
+    if rport is not None and rport == port:
+        sys.exit(f"LAC_REMOTE_PORT({rport}) 는 LAC_PORT 와 달라야 합니다.")
     server = choose_server()
     if server == "waitress":
         import waitress
-        print(f"[LAC] waitress {host}:{port}", file=sys.stderr, flush=True)
+        listen = [listen_addr(host, port)] + ([listen_addr("127.0.0.1", rport)] if rport else [])
+        print(f"[LAC] waitress {' '.join(listen)}" + (f" (외부 입구: 127.0.0.1:{rport})" if rport else ""),
+              file=sys.stderr, flush=True)
         # ident=None: Server 헤더에 버전을 드러내지 않음. 백그라운드 작업 스레드가 있으므로 한 프로세스로 실행.
-        waitress.serve(app, host=host, port=port, threads=8, ident=None)
+        waitress.serve(app, listen=" ".join(listen), threads=8, ident=None)
     else:
+        if rport:
+            print("[경고] 개발 서버는 입구를 하나만 엽니다. 외부 입구(LAC_REMOTE_PORT)는 waitress 에서만 동작합니다.",
+                  file=sys.stderr)
         print("[LAC] Flask 개발 서버 (waitress 미설치 또는 LAC_SERVER=dev)", file=sys.stderr, flush=True)
         app.run(host=host, port=port, debug=False)
+
+
+def listen_addr(host: str, port: int) -> str:
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def choose_server() -> str:

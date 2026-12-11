@@ -6,13 +6,22 @@
 - 세션: HttpOnly, SameSite=Strict, 절대 만료 8시간, 유휴 30분.
 - CSRF: GET/HEAD/OPTIONS 외 모든 요청에 세션 토큰 필요(폼 csrf_token 또는 X-CSRF-Token 헤더).
 - 로그인 실패 5회 → 해당 IP 5분 잠금(lockout.py, 파일 저장 - 재시작해도 유지). 성공/실패/잠금은 감사 로그에 기록(비밀번호 제외).
+- 2단계 인증(Phase 13, totp.py): TOTP 를 등록한 계정은 비밀번호 다음에 OTP(또는 복구 코드)를 입력해야 로그인된다.
+- 외부 입구(Phase 13, channel.py - tailscale serve 전용 포트):
+    · Funnel·Tailscale 밖 주소·로컬 밖 연결은 403
+    · TOTP 를 등록하지 않은 계정은 로그인할 수 없다
+    · 세션은 들어온 입구에 묶인다. 유휴 10분·최대 2시간
+    · 13-1 동안은 조회 전용: 로그인·로그아웃·서버 고르기 밖의 변경 요청은 403 (13-2 에서 OTP 재입력으로 바꿈)
 """
 from __future__ import annotations
 
+import fcntl
 import hmac
 import json
+import os
 import re
 import secrets
+import sys
 import time
 from datetime import datetime
 
@@ -20,7 +29,7 @@ from flask import (Blueprint, abort, jsonify, redirect, render_template, request
                    url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import audit, lockout
+from . import audit, channel, lockout, totp
 from .config import admin_hint, lac_home, write_private
 from .i18n import safe_next, t
 
@@ -29,6 +38,11 @@ bp = Blueprint("auth", __name__)
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 MIN_PASSWORD_LEN = 10
 IDLE_TIMEOUT = 30 * 60
+REMOTE_IDLE_TIMEOUT = 10 * 60          # 외부 입구 (Phase 13)
+REMOTE_MAX_AGE = 2 * 3600
+OTP_PENDING_SECONDS = 5 * 60           # 비밀번호 확인 뒤 OTP 를 입력할 수 있는 시간
+# 외부 입구에서 13-1 동안 허용하는 변경 요청 (나머지는 조회 전용으로 403)
+REMOTE_ALLOWED_WRITES = {"auth.login", "auth.logout", "hosts.api_open", "hosts.api_select"}
 from .lockout import LOCK_SECONDS, MAX_FAILS  # noqa: E402  (기존 이름 유지)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_ENDPOINTS = {"auth.login", "i18n.set_lang", "static"}
@@ -52,18 +66,50 @@ def has_admin() -> bool:
     return bool(load_admins())
 
 
+class _admins_lock:
+    """계정 저장소 읽기-고치기-쓰기를 직렬화 (웹·TUI·CLI 가 함께 고칠 수 있음: OTP 사용 단계·복구 코드)."""
+
+    def __enter__(self):
+        fd = os.open(lac_home() / ".admins.lock", os.O_WRONLY | os.O_CREAT, 0o600)
+        self.f = os.fdopen(fd, "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def _modify(fn) -> None:
+    with _admins_lock():
+        admins = load_admins()
+        fn(admins)
+        write_private(_store_path(), json.dumps({"admins": admins}, ensure_ascii=False, indent=2))
+
+
+def update_admin(username: str, fn) -> None:
+    """fn(계정 항목) 으로 한 계정을 고쳐 저장한다. 없는 계정이면 ValueError."""
+    def change(admins: dict) -> None:
+        if username not in admins:
+            raise ValueError("auth.no_such_admin")
+        fn(admins[username])
+    _modify(change)
+
+
 def set_password(username: str, password: str) -> None:
     if not USERNAME_RE.match(username):
         raise ValueError("auth.invalid_username")
     if len(password) < MIN_PASSWORD_LEN:
         raise ValueError("auth.password_too_short")
-    admins = load_admins()
     now = datetime.now().astimezone().isoformat(timespec="seconds")
-    entry = admins.get(username, {"created": now})
-    entry["password_hash"] = generate_password_hash(password)
-    entry["updated"] = now
-    admins[username] = entry
-    write_private(_store_path(), json.dumps({"admins": admins}, ensure_ascii=False, indent=2))
+    pw_hash = generate_password_hash(password)
+
+    def change(admins: dict) -> None:
+        entry = admins.get(username, {"created": now})
+        entry["password_hash"] = pw_hash
+        entry["updated"] = now
+        admins[username] = entry
+    _modify(change)
 
 
 def verify(username: str, password: str) -> bool:
@@ -89,21 +135,41 @@ def _is_api() -> bool:
 
 
 def _client_ip() -> str:
-    return request.remote_addr or "-"
+    return channel.client_ip() or "-"
+
+
+def _deny(code: str, status: int = 403):
+    if _is_api():
+        return jsonify(error=t(code), code=code), status
+    abort(status, description=t(code))
 
 
 def guard():
-    """app.before_request 로 등록: 세션 만료, 인증, CSRF 검사."""
+    """app.before_request 로 등록: 외부 입구 검사, 세션 만료, 인증, CSRF 검사."""
+    problem = channel.problem()
+    if problem:   # Funnel·Tailscale 밖 주소 등: 아무것도 보여 주지 않는다 (로그인 전이라 감사 대신 서버 로그)
+        print(f"[LAC] remote request refused: {problem} from {request.remote_addr} "
+              f"xff={request.headers.get('X-Forwarded-For', '')[:80]!r}", file=sys.stderr, flush=True)
+        return "Forbidden", 403, {"Content-Type": "text/plain; charset=utf-8"}
     if request.routing_exception is not None:  # 404/405 는 Flask 기본 처리
         return None
     now = time.time()
+    ch = channel.current()
     if current_user():
-        if now - session.get("last_seen", now) > IDLE_TIMEOUT:
+        remote = ch == channel.TAILSCALE
+        idle = REMOTE_IDLE_TIMEOUT if remote else IDLE_TIMEOUT
+        if session.get("channel", channel.LOCAL) != ch:   # 다른 입구에서 만든 세션은 쓰지 않는다
+            user = current_user()
+            session.clear()
+            audit.record("auth.session_expired", "denied", user=user, source=_client_ip(), message="channel")
+        elif now - session.get("last_seen", now) > idle or (remote and now - session.get("login_at", now) > REMOTE_MAX_AGE):
             user = current_user()
             session.clear()
             audit.record("auth.session_expired", "success", user=user, source=_client_ip())
         else:
             session["last_seen"] = now
+    elif session.get("otp_pending") and now - session["otp_pending"].get("at", 0) > OTP_PENDING_SECONDS:
+        session.pop("otp_pending", None)
 
     if request.method not in SAFE_METHODS:
         sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
@@ -112,6 +178,10 @@ def guard():
             if _is_api():
                 return jsonify(error=t("error.csrf"), code="error.csrf"), 400
             abort(400, description=t("error.csrf"))
+
+    if ch == channel.TAILSCALE and request.method not in SAFE_METHODS \
+            and request.endpoint not in REMOTE_ALLOWED_WRITES:
+        return _deny("remote.readonly")
 
     if request.endpoint in PUBLIC_ENDPOINTS or current_user():
         return None
@@ -125,34 +195,70 @@ def _locked(ip: str) -> bool:
     return lockout.locked(f"web:{ip}")
 
 
+def _finish_login(username: str, ip: str, method: str | None = None):
+    lockout.clear(f"web:{ip}")
+    session.clear()
+    session.permanent = True
+    session["user"] = username
+    session["login_at"] = session["last_seen"] = time.time()
+    session["channel"] = channel.current()
+    csrf_token()
+    audit.record("auth.login", "success", user=username, source=ip, message=method)
+    return redirect(safe_next(request.args.get("next")))
+
+
+def _render_login(error=None, stage="password", status=200):
+    return render_template("login.html", error=error, has_admin=has_admin(), admin_hint=admin_hint(),
+                           stage=stage, remote=channel.is_remote(),
+                           next=safe_next(request.args.get("next"))), status
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if request.method == "GET" and current_user():
         return redirect(safe_next(request.args.get("next")))
-    error = None
     ip = _client_ip()
-    if request.method == "POST":
-        username = request.form.get("username", "").strip()
-        password = request.form.get("password", "")
+    if request.method == "GET" and request.args.get("restart"):
+        session.pop("otp_pending", None)
+    pending = session.get("otp_pending")
+    if request.method == "GET":
+        return _render_login(stage="otp" if pending else "password")
+
+    if request.form.get("stage") == "otp":
+        if not pending:
+            return _render_login(t("auth.otp_expired"), status=401)
+        username = pending.get("user")
         if _locked(ip):
-            error = t("auth.locked", minutes=LOCK_SECONDS // 60)
-            audit.record("auth.login", "denied", user=username or None, source=ip,
-                         message="locked")
-        elif verify(username, password):
-            lockout.clear(f"web:{ip}")
-            session.clear()
-            session.permanent = True
-            session["user"] = username
-            session["login_at"] = session["last_seen"] = time.time()
-            csrf_token()
-            audit.record("auth.login", "success", user=username, source=ip)
-            return redirect(safe_next(request.args.get("next")))
-        else:
+            session.pop("otp_pending", None)
+            audit.record("auth.login", "denied", user=username, source=ip, message="locked")
+            return _render_login(t("auth.locked", minutes=LOCK_SECONDS // 60), status=401)
+        method = totp.verify(username, request.form.get("otp", ""))
+        if method:
+            return _finish_login(username, ip, method)
+        lockout.fail(f"web:{ip}")
+        audit.record("auth.login", "failure", user=username, source=ip, message="otp")
+        return _render_login(t("auth.otp_failed"), stage="otp", status=401)
+
+    username = request.form.get("username", "").strip()
+    password = request.form.get("password", "")
+    session.pop("otp_pending", None)
+    if _locked(ip):
+        audit.record("auth.login", "denied", user=username or None, source=ip, message="locked")
+        return _render_login(t("auth.locked", minutes=LOCK_SECONDS // 60), status=401)
+    if not verify(username, password):
+        lockout.fail(f"web:{ip}")
+        audit.record("auth.login", "failure", user=username or None, source=ip)
+        return _render_login(t("auth.failed"), status=401)
+    if not totp.enabled(username):
+        if channel.is_remote():   # 외부 입구는 2단계 인증 계정만. 비밀번호가 맞았는지는 드러내지 않는다
             lockout.fail(f"web:{ip}")
-            error = t("auth.failed")
-            audit.record("auth.login", "failure", user=username or None, source=ip)
-    return render_template("login.html", error=error, has_admin=has_admin(), admin_hint=admin_hint(),
-                           next=safe_next(request.args.get("next"))), (401 if error else 200)
+            audit.record("auth.login", "denied", user=username, source=ip, message="totp_required")
+            return _render_login(t("auth.failed"), status=401)
+        return _finish_login(username, ip)
+    session.clear()
+    session["otp_pending"] = {"user": username, "at": time.time()}
+    csrf_token()
+    return _render_login(stage="otp")
 
 
 @bp.post("/logout")
