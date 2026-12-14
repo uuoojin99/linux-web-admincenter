@@ -13,7 +13,7 @@
   {% if remote %}<p class="notice remote-notice">{{ t('auth.remote_notice') }}</p>{% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if stage == 'otp' %}
-  <form method="post" action="{{ url_for('auth.login', next=next) }}">
+  <form method="post" class="submit-once" action="{{ url_for('auth.login', next=next) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="stage" value="otp">
     <p>{{ t('auth.otp_intro') }}</p>
@@ -24,7 +24,7 @@
   </form>
   <p><a href="{{ url_for('auth.login', next=next, restart=1) }}">{{ t('auth.otp_restart') }}</a></p>
   {% else %}
-  <form method="post" action="{{ url_for('auth.login', next=next) }}">
+  <form method="post" class="submit-once" action="{{ url_for('auth.login', next=next) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <label>{{ t('auth.username') }}<input name="username" autocomplete="username" required autofocus></label>
     <label>{{ t('auth.password') }}<input name="password" type="password" autocomplete="current-password" required></label>

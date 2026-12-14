@@ -62,7 +62,8 @@ def api_status():
     user = auth.current_user()
     me = totp.status(user)
     out = {"local": channel.current() == channel.LOCAL, "helper": privilege.status()["available"],
-           "totp": {"me": me, "any": totp.any_enabled()}, "admin_dns_url": ADMIN_DNS_URL,
+           "totp": {"me": me, "any": totp.any_enabled(),
+                    "count": sum(1 for e in auth.load_admins().values() if (e.get("totp") or {}).get("secret"))}, "admin_dns_url": ADMIN_DNS_URL,
            "serving": channel.remote_port()}
     if out["helper"]:
         try:
@@ -112,6 +113,16 @@ def api_disable():
     return _act("remote.disable", timeout=60)
 
 
+@bp.post("/api/tailnet/logout")
+def api_logout():
+    return _act("remote.logout", timeout=60)
+
+
+@bp.post("/api/tailnet/uninstall")
+def api_uninstall():
+    return _act("remote.uninstall")
+
+
 # ---------------------------------------------------------------- ① 2단계 인증 등록 (R3)
 @bp.post("/api/tailnet/totp/begin")
 def api_totp_begin():
@@ -130,6 +141,26 @@ def api_totp_begin():
     session["totp_enroll"] = {"secret": secret, "at": time.time(), "user": user}
     uri = totp.uri(secret, user)
     return jsonify(ok=True, secret=secret, uri=uri, qr=qr_matrix(uri))
+
+
+@bp.post("/api/tailnet/totp/disable")
+def api_totp_disable():
+    """내 계정의 2단계 인증 해제: 비밀번호 + 지금 코드(또는 복구 코드)."""
+    d = ops.json_body()
+    user = auth.current_user()
+    if not totp.enabled(user):
+        return ops.bad("tailnet.totp_not_enabled")
+    password, code = d.get("password"), d.get("code")
+    if not isinstance(password, str) or not auth.verify(user, password):
+        audit.record("auth.totp_disable", "denied", **context.who(), target=user, message="bad password")
+        return ops.bad("tailnet.bad_password")
+    if not isinstance(code, str) or not totp.verify(user, code.strip()):
+        audit.record("auth.totp_disable", "denied", **context.who(), target=user, message="bad current code")
+        return ops.bad("tailnet.bad_current_code")
+    totp.disable(user)
+    session.pop("totp_enroll", None)
+    audit.record("auth.totp_disable", "success", **context.who(), target=user)
+    return jsonify(ok=True, any=totp.any_enabled())
 
 
 @bp.post("/api/tailnet/totp/confirm")

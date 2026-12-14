@@ -173,6 +173,18 @@ def _deny(code: str, status: int = 403):
     abort(status, description=t(code))
 
 
+def _same_origin_post() -> bool:
+    """브라우저가 붙인 출처 정보로 이 사이트 화면에서 보낸 제출인지 (둘 중 하나라도 다른 곳이면 False)."""
+    from urllib.parse import urlsplit
+    site = request.headers.get("Sec-Fetch-Site")
+    origin = request.headers.get("Origin")
+    if site is not None and site != "same-origin":
+        return False
+    if origin is None or origin == "null":
+        return site == "same-origin"
+    return urlsplit(origin).netloc == request.host
+
+
 def guard():
     """app.before_request 로 등록: 외부 입구 검사, 세션 만료, 인증, CSRF 검사."""
     problem = channel.problem()
@@ -204,13 +216,28 @@ def guard():
     elif session.get("otp_pending") and now - session["otp_pending"].get("at", 0) > OTP_PENDING_SECONDS:
         session.pop("otp_pending", None)
 
+    if request.method == "POST" and request.endpoint == "auth.login" and current_user():
+        # 같은 로그인 양식이 두 번 제출된 경우(휴대폰 자동 입력·키보드 '이동'과 버튼이 겹침):
+        # 앞의 제출로 이미 로그인됐으므로 오류 화면 대신 가려던 곳으로 보낸다.
+        return redirect(safe_next(request.args.get("next")))
     if request.method not in SAFE_METHODS:
         sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
         expected = session.get("csrf", "")
         if not expected or not hmac.compare_digest(sent, expected):
             if _is_api():
                 return jsonify(error=t("error.csrf"), code="error.csrf"), 400
-            abort(400, description=t("error.csrf"))
+            if request.endpoint == "auth.login":
+                # 비밀번호 양식이 두 번 제출되면 앞의 제출이 토큰을 새로 만들어 뒤의 제출은 토큰이 어긋난다.
+                # 같은 출처에서 온 제출이면 브라우저가 붙이는 Origin·Sec-Fetch-Site 로 확인해 받아들인다
+                # (다른 사이트의 위조 제출은 여기서 막힘).
+                if _same_origin_post():
+                    csrf_token()
+                else:
+                    session.pop("otp_pending", None)
+                    csrf_token()
+                    return _render_login(t("auth.csrf_retry"), status=400)
+            else:
+                abort(400, description=t("error.csrf"))
 
     if ch == channel.TAILSCALE and current_user() and request.method not in SAFE_METHODS \
             and request.endpoint not in REMOTE_EXEMPT_WRITES:

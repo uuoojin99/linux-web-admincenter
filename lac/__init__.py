@@ -72,6 +72,17 @@ def create_app(config: dict | None = None) -> Flask:
     if hasattr(app, "json") and hasattr(app.json, "ensure_ascii"):  # Flask 2.3+
         app.json.ensure_ascii = False
 
+    inner = app.wsgi_app
+
+    def https_on_remote(environ, start_response):
+        # 외부 입구는 tailscale serve 가 HTTPS 로 받아 http://127.0.0.1:<포트> 로 넘긴다.
+        # 그대로 두면 로그인 뒤 이동 등 Location 이 http:// 가 되어 휴대폰 브라우저가 80 번(닫힘)으로 가다 멈춘다.
+        rp = channel.remote_port()
+        if rp is not None and str(environ.get("SERVER_PORT", "")) == str(rp):
+            environ["wsgi.url_scheme"] = "https"
+        return inner(environ, start_response)
+
+    app.wsgi_app = https_on_remote
     app.register_blueprint(i18n.bp)
     app.register_blueprint(auth.bp)
     app.register_blueprint(jobs.bp)

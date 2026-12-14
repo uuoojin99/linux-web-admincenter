@@ -2717,7 +2717,7 @@ def _listening(port: int) -> bool:
 def _ts_jobs() -> dict:
     """설치·로그인 작업 중 가장 최근 것의 상태와 로그 끝부분."""
     out = {}
-    for kind in ("install", "login"):
+    for kind in ("install", "login", "uninstall"):
         units = sorted(u for u, _, _ in _units(f"{TS_JOB_PREFIX}{kind}-"))
         if not units:
             continue
@@ -2858,6 +2858,61 @@ def plan_remote_login(p: dict) -> list[Step]:
             Step(argv), Step(["job", unit], func=lambda: {"unit": unit})]
 
 
+def _ts_entrance_closed(st: dict) -> None:
+    """로그아웃·제거 전에 LAC 외부 입구부터 닫게 한다 (설정이 남은 채로 Tailscale 만 사라지지 않게)."""
+    if st.get("ours") or st.get("remote_port"):
+        raise HelperError("helper.ts_in_use", "close the LAC external entrance first")
+
+
+def plan_remote_logout(p: dict) -> list[Step]:
+    _local_only()
+    st = ts_state()
+    if not st["installed"]:
+        raise HelperError("helper.not_found", "tailscale is not installed")
+    _ts_entrance_closed(st)
+    if _ts_busy():
+        raise HelperError("helper.busy", "another tailscale job is running")
+    return [Step([TS_BIN, "logout"])]
+
+
+def plan_remote_uninstall(p: dict) -> list[Step]:
+    import time as _t
+    _local_only()
+    st = ts_state()
+    if not st["installed"]:
+        raise HelperError("helper.not_found", "tailscale is not installed")
+    _ts_entrance_closed(st)
+    if _ts_busy() or _running_jobs():
+        raise HelperError("helper.busy", "another job is running")
+    unit = f"{TS_JOB_PREFIX}uninstall-{int(_t.time() * 1000)}"
+    argv = [BIN["systemd-run"], f"--unit={unit}", "--description=LAC tailscale uninstall",
+            "--property=RemainAfterExit=yes", "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=LC_ALL=C",
+            "--", *self_cmd(unit, "remote.uninstall_exec")]
+    return [Step(["cleanup", f"{TS_JOB_PREFIX}uninstall-*"], func=lambda: _cleanup_units(f"{TS_JOB_PREFIX}uninstall-", keep=1)),
+            Step(argv), Step(["job", unit], func=lambda: {"unit": unit})]
+
+
+def remote_uninstall_exec() -> int:
+    """Tailscale 로그아웃 → 패키지 제거 → LAC 가 추가한 공식 저장소 설정 삭제. 진행 내용을 출력한다."""
+    if os.path.exists(TS_BIN):
+        print("[1/3] tailscale logout", flush=True)
+        subprocess.run([TS_BIN, "logout"], env=ENV, timeout=60)
+    print("[2/3] apt-get remove tailscale", flush=True)
+    rc = subprocess.run(["/usr/bin/apt-get", *APT_OPTS, "remove", "--", "tailscale"], env={**APT_ENV}, timeout=1800).returncode
+    if rc != 0:
+        print(f"실패 (exit {rc})", flush=True)
+        return rc
+    print("[3/3] 저장소 설정 삭제", flush=True)
+    for path in (TS_SOURCES, TS_KEYRING):
+        try:
+            os.unlink(path)
+            print(f"  삭제: {path}", flush=True)
+        except FileNotFoundError:
+            pass
+    print("완료", flush=True)
+    return 0
+
+
 def _restart_lac_step() -> Step:
     """응답이 먼저 나간 뒤(2초 후) LAC 웹 서비스를 다시 시작한다."""
     import time as _t
@@ -2939,6 +2994,7 @@ ACTIONS = {
     "backup.restore": plan_backup_restore, "backup.delete_archive": plan_backup_delete_archive,
     "remote.status": plan_remote_status, "remote.install": plan_remote_install, "remote.login": plan_remote_login,
     "remote.enable": plan_remote_enable, "remote.disable": plan_remote_disable,
+    "remote.logout": plan_remote_logout, "remote.uninstall": plan_remote_uninstall,
 }
 
 
@@ -2998,6 +3054,8 @@ def main(argv: list[str]) -> int:
         if len(argv) == 2 and argv[1] == "remote.install_exec":
             # Tailscale 설치 작업 (systemd-run 또는 lac remote enable): 진행 내용을 그대로 출력
             return remote_install_exec()
+        if len(argv) == 2 and argv[1] == "remote.uninstall_exec":
+            return remote_uninstall_exec()
         if len(argv) != 2:
             raise HelperError("helper.invalid", "usage: lac-helper <action> < params.json")
         raw = sys.stdin.read(MAX_INPUT + 1)

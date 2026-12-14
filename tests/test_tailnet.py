@@ -22,7 +22,7 @@ RUNNING = {"os": {"id": "ubuntu", "codename": "jammy", "name": "Ubuntu", "suppor
 
 class HelperRulesTest(unittest.TestCase):
     def test_registered(self):
-        for a in ("remote.status", "remote.install", "remote.login", "remote.enable", "remote.disable"):
+        for a in ("remote.status", "remote.install", "remote.login", "remote.enable", "remote.disable", "remote.logout", "remote.uninstall"):
             self.assertIn(a, H.ACTIONS)
             self.assertIn(a, privilege.PRIVILEGED_ACTIONS)
 
@@ -81,6 +81,25 @@ class HelperRulesTest(unittest.TestCase):
         with mock.patch.object(H.os.path, "exists", return_value=True), mock.patch.object(H, "_ts_busy", return_value=False), \
                 mock.patch.object(H, "_ts_json", return_value={"BackendState": "Running"}):
             self.assertCode("helper.exists", lambda: H.plan("remote.login", {}))
+
+    def test_logout_and_uninstall_need_closed_entrance(self):
+        for action in ("remote.logout", "remote.uninstall"):
+            with mock.patch.object(H, "ts_state", return_value={**RUNNING, "remote_port": 5001, "ours": True}):
+                self.assertCode("helper.ts_in_use", lambda: H.plan(action, {}))
+            with mock.patch.object(H, "ts_state", return_value={**RUNNING, "installed": False}):
+                self.assertCode("helper.not_found", lambda: H.plan(action, {}))
+        with mock.patch.object(H, "ts_state", return_value=RUNNING), mock.patch.object(H, "_ts_busy", return_value=False):
+            self.assertEqual(H.plan("remote.logout", {})[0].argv, [H.TS_BIN, "logout"])
+        with mock.patch.object(H, "ts_state", return_value=RUNNING), mock.patch.object(H, "_ts_busy", return_value=False), \
+                mock.patch.object(H, "_running_jobs", return_value=[]):
+            self.assertEqual(H.plan("remote.uninstall", {})[1].argv[-2:], [H.HELPER_SELF, "remote.uninstall_exec"])
+
+    def test_uninstall_exec_removes_only_our_repo_files(self):
+        with mock.patch.object(H.os.path, "exists", return_value=False), \
+                mock.patch.object(H.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                mock.patch.object(H.os, "unlink") as un, mock.patch("builtins.print"):
+            self.assertEqual(H.remote_uninstall_exec(), 0)
+        self.assertEqual([c.args[0] for c in un.call_args_list], [H.TS_SOURCES, H.TS_KEYRING])
 
     def test_node_mode_refused(self):
         with mock.patch.object(H, "NODE_SOURCE", "x"):
@@ -154,7 +173,8 @@ class TailnetApiTest(RemoteBase):
         self._fresh_step()   # 같은 30초 안 두 번째 로그인 (재사용 방지 되돌림)
         self.full_login(c)
         tok = csrf_of(c.get("/dashboard").get_data(as_text=True))
-        for url in ("/api/tailnet/disable", "/api/tailnet/enable", "/api/tailnet/install", "/api/tailnet/login", "/api/tailnet/totp/begin"):
+        for url in ("/api/tailnet/disable", "/api/tailnet/enable", "/api/tailnet/install", "/api/tailnet/login", "/api/tailnet/totp/begin",
+                    "/api/tailnet/totp/disable", "/api/tailnet/logout", "/api/tailnet/uninstall"):
             r = c.post(url, json={}, headers={"X-CSRF-Token": tok})
             self.assertEqual((r.status_code, r.get_json()["code"]), (403, "remote.blocked"), url)
         with mock.patch("lac.core.target.LocalTarget.helper", return_value={"ok": True, "data": dict(RUNNING)}):
@@ -178,6 +198,25 @@ class TailnetApiTest(RemoteBase):
         totp.disable(ADMIN)
         totp.enroll(ADMIN, self.secret, totp.code_at(self.secret, time.time() - 30))
 
+    def test_disable_totp_needs_password_and_code(self):
+        self.assertEqual(self.post("/api/tailnet/totp/disable", {"password": PASSWORD, "code": "000000" if totp.code_at(self.secret) != "000000" else "111111"}).get_json()["code"],
+                         "tailnet.bad_current_code")
+        self.assertEqual(self.post("/api/tailnet/totp/disable", {"password": "x", "code": "1"}).get_json()["code"], "tailnet.bad_password")
+        self.assertTrue(totp.enabled(ADMIN))
+        self._fresh_step()
+        r = self.post("/api/tailnet/totp/disable", {"password": PASSWORD, "code": totp.code_at(self.secret)})
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(totp.enabled(ADMIN))
+        self.assertEqual(audit.read(1)[0]["action"], "auth.totp_disable")
+        self.assertEqual(self.post("/api/tailnet/totp/disable", {}).get_json()["code"], "tailnet.totp_not_enabled")
+        totp.enroll(ADMIN, self.secret, totp.code_at(self.secret, time.time() - 30))
+
+    def test_logout_uninstall_routes(self):
+        for url, action in (("/api/tailnet/logout", "remote.logout"), ("/api/tailnet/uninstall", "remote.uninstall")):
+            with mock.patch("lac.core.target.LocalTarget.helper", return_value={"ok": True, "data": None, "commands": []}) as h:
+                self.assertEqual(self.post(url).status_code, 200)
+            self.assertEqual(h.call_args.args[0], action)
+
     def test_enroll_expires(self):
         self._fresh_step()
         self.post("/api/tailnet/totp/begin", {"password": PASSWORD, "code": totp.code_at(self.secret)})
@@ -191,7 +230,7 @@ class I18nTest(unittest.TestCase):
         import re
         js = (ROOT / "lac/static/js/tailnet.js").read_text() + (ROOT / "lac/core/tailnet.py").read_text()
         keys = {k for k in re.findall(r'"(tailnet\.[a-z_0-9.]+)"', js) if not k.endswith(".html")} | {f"tailnet.st.{k}" for k in ("done", "now", "wait")} \
-            | {f"tailnet.job.{k}" for k in ("install", "login")}
+            | {f"tailnet.job.{k}" for k in ("install", "login", "uninstall")}
         for lang in ("ko", "en"):
             cat = json.loads((ROOT / f"lac/i18n/{lang}.json").read_text())
             self.assertFalse(sorted(k for k in keys if k not in cat), lang)

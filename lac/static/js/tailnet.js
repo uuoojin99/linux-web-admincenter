@@ -68,7 +68,8 @@
       el("p", { class: "muted" }, t("tailnet.s1_lead")),
       ok1 ? kv([[t("tailnet.totp_since"), (me.created || "").slice(0, 10)], [t("tailnet.recovery_left"), String(me.recovery_left)]])
         : (S.totp.any ? el("p", { class: "small" }, t("tailnet.totp_others")) : null),
-      el("div", { class: "tn-actions" }, btn(ok1 ? t("tailnet.totp_again") : t("tailnet.totp_start"), enrollTotp, { kind: ok1 ? "" : "primary" })));
+      el("div", { class: "tn-actions" }, btn(ok1 ? t("tailnet.totp_again") : t("tailnet.totp_start"), enrollTotp, { kind: ok1 ? "" : "primary" }),
+        ok1 ? btn(t("tailnet.totp_off"), disableTotp, { kind: "danger" }) : null));
 
     // ② 설치
     const os = ts.os || {};
@@ -127,14 +128,31 @@
     }
     const s5 = step(5, t("tailnet.s5"), st(4, open), ...b5);
 
-    $("#tn-steps").replaceChildren(s1, s2, s3, s4, s5);
+    // Tailscale 해제 (로그아웃·제거): 외부 입구를 먼저 닫아야 한다
+    let s6 = null;
+    const uj = ts.jobs?.uninstall;
+    if (ts.installed || (uj && uj.running)) {
+      const inUse = !!(ts.ours || ts.remote_port);
+      const loggedIn = ts.state && !["NeedsLogin", "NoState"].includes(ts.state);
+      s6 = el("section", { class: "card tn-step tn-danger" },
+        el("div", { class: "tn-step-head" }, el("span", { class: "tn-no" }, "✕"), el("h2", {}, t("tailnet.s6"))),
+        el("div", { class: "tn-body" }, el("p", { class: "muted" }, t("tailnet.s6_lead")),
+          inUse ? el("p", { class: "warn-text small" }, t("tailnet.close_first")) : null,
+          el("div", { class: "tn-actions" },
+            loggedIn ? btn(t("tailnet.logout"), logout, { kind: "danger", disabled: inUse }) : null,
+            btn(t("tailnet.uninstall"), uninstall, { kind: "danger", disabled: inUse || !!(uj && uj.running) })),
+          jobLog(uj, "uninstall")));
+    } else if (uj && uj.state === "failed") {
+      s6 = el("section", { class: "card tn-step tn-danger" }, el("div", { class: "tn-body" }, jobLog(uj, "uninstall")));
+    }
+    $("#tn-steps").replaceChildren(s1, s2, s3, s4, s5, ...(s6 ? [s6] : []));
   }
 
   // 진행 중(설치·로그인·재시작)이면 자주 다시 읽는다
   function schedule() {
     clearTimeout(timer);
     const ts = (S && S.ts) || {};
-    const busy = restarting || ts.jobs?.install?.running || ts.jobs?.login?.running || (ts.installed && ts.state !== "Running" && ts.auth_url);
+    const busy = restarting || ts.jobs?.install?.running || ts.jobs?.login?.running || ts.jobs?.uninstall?.running || (ts.installed && ts.state !== "Running" && ts.auth_url);
     if (busy) timer = setTimeout(() => load().catch(() => schedule()), 2500);
   }
 
@@ -195,6 +213,36 @@
     await send("/api/tailnet/disable", "POST", {});
     restarting = { port: null, until: Date.now() + 60000 };
     await new Promise((r) => setTimeout(r, 3000));
+    await load();
+  }
+
+  async function disableTotp() {
+    const last = S.totp.count <= 1;
+    const warn = last && S.ts && S.ts.ours ? t("tailnet.totp_off_last_open") : last ? t("tailnet.totp_off_last") : t("tailnet.totp_off_body");
+    const v = await form({ title: t("tailnet.totp_off_title"), submit: t("tailnet.totp_off"), danger: true, intro: warn,
+      fields: [{ name: "password", label: t("tailnet.password"), type: "password", required: true, attrs: { autocomplete: "current-password" } },
+               { name: "code", label: t("tailnet.current_code"), required: true, attrs: { autocomplete: "one-time-code", inputmode: "numeric" } }] });
+    if (!v) return;
+    await send("/api/tailnet/totp/disable", "POST", { password: v.password, code: v.code });
+    toast(t("tailnet.totp_off_done"), "ok");
+    await load();
+  }
+
+  async function logout() {
+    const v = await confirmTyped({ title: t("tailnet.logout_title"), expect: S.ts.hostname, submit: t("tailnet.logout"),
+      message: t("tailnet.logout_body") });
+    if (!v) return;
+    await send("/api/tailnet/logout", "POST", {});
+    toast(t("tailnet.logout_done"), "ok");
+    await load();
+  }
+
+  async function uninstall() {
+    const v = await confirmTyped({ title: t("tailnet.uninstall_title"), expect: S.ts.hostname, submit: t("tailnet.uninstall"),
+      message: t("tailnet.uninstall_body") });
+    if (!v) return;
+    await send("/api/tailnet/uninstall", "POST", {});
+    toast(t("tailnet.uninstall_started"), "ok");
     await load();
   }
 

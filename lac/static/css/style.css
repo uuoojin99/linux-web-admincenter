@@ -869,3 +869,5 @@ html.nav-collapsed .nav-item.active::before { left: -7px; }
 .tn-secret code { font-size: .95rem; letter-spacing: .04em; overflow-wrap: anywhere; }
 .tn-codes { columns: 2; font-size: .95rem; margin: .5rem 0; }
 @media (max-width: 600px) { .tn-body { margin-left: 0; } .tn-codes { columns: 1; } }
+.tn-danger { border-color: color-mix(in srgb, var(--danger, #d1242f) 35%, var(--border)); }
+.tn-danger .tn-no { color: var(--danger, #d1242f); }

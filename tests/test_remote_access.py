@@ -277,6 +277,45 @@ class RemoteLoginTest(RemoteBase):
         html = c.get("/login?restart=1").get_data(as_text=True)
         self.assertNotIn('name="otp"', html)
 
+    def test_double_submit_after_login_redirects(self):
+        """휴대폰에서 OTP·비밀번호 양식이 두 번 제출됨: 앞의 제출로 로그인됐으면 뒤의 제출은 '인증 시간 지남'·400 대신 이동."""
+        c = remote_client(self.app)
+        token = csrf_of(c.get("/login").get_data(as_text=True))
+        c.post("/login", data={"username": ADMIN, "password": PASSWORD, "csrf_token": token})
+        otp_page = c.get("/login").get_data(as_text=True)
+        t2 = csrf_of(otp_page)
+        code = totp.code_at(self.secret)
+        first = c.post("/login?next=/files", data={"stage": "otp", "otp": code, "csrf_token": t2})
+        self.assertEqual(first.status_code, 302)
+        for data in ({"stage": "otp", "otp": code, "csrf_token": t2},                       # 같은 양식 다시 (토큰은 옛것)
+                     {"username": ADMIN, "password": PASSWORD, "csrf_token": token}):
+            again = c.post("/login?next=/files", data=data)
+            self.assertEqual(again.status_code, 302, data)
+            self.assertTrue(again.headers["Location"].endswith("/files"))
+        with c.session_transaction() as s:
+            self.assertEqual(s.get("user"), ADMIN)
+        self.assertEqual(c.get("/").status_code, 200)
+
+    def test_redirects_use_https_on_remote(self):
+        """tailscale serve 는 HTTPS 로만 받는다: 이동 주소가 http:// 이면 휴대폰 브라우저가 멈춘다."""
+        c = remote_client(self.app, headers=dict(TS, Host="srv1.example.ts.net"))
+        r = c.get("/")
+        self.assertEqual(r.status_code, 302)
+        self.assertTrue(r.headers["Location"].startswith(("https://srv1.example.ts.net/", "/")), r.headers["Location"])
+        self.assertFalse(r.headers["Location"].startswith("http:"))
+        self.password_step(c)
+        r = self.otp_step(c, totp.code_at(self.secret))
+        self.assertEqual(r.status_code, 302)
+        self.assertFalse(r.headers["Location"].startswith("http:"), r.headers["Location"])
+        local = self.app.test_client().get("/")
+        self.assertFalse(local.headers["Location"].startswith("https:"))   # 서버 안 접속은 그대로 http
+
+    def test_login_forms_submit_once(self):
+        html = remote_client(self.app).get("/login").get_data(as_text=True)
+        self.assertIn('class="submit-once"', html)
+        js = open(os.path.join(os.path.dirname(__file__), "..", "lac", "static", "js", "common.js"), encoding="utf-8").read()
+        self.assertIn('classList.contains("submit-once")', js)
+
     def test_otp_without_pending(self):
         r = self.otp_step(self.c, "123456")
         self.assertEqual(r.status_code, 401)

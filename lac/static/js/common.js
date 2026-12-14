@@ -799,3 +799,21 @@ window.LAC = (() => {
   return { t, el, chip, getJSON, send, showError, fmt, settings, priv, remote, host, hostWritable, actionButton, toast, act, form,
            confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText, pickPath, takeParam };
 })();
+
+// 한 번만 제출하는 양식 (로그인): 휴대폰 자동 입력·키보드 '이동'·버튼이 겹쳐 두 번 보내지는 것을 막는다.
+(function () {
+  const reset = (f) => {
+    delete f.dataset.sent;
+    f.querySelectorAll("button[type=submit]").forEach((b) => { b.disabled = false; });
+  };
+  document.addEventListener("submit", (e) => {
+    const f = e.target;
+    if (!(f instanceof HTMLFormElement) || !f.classList.contains("submit-once")) return;
+    if (f.dataset.sent) { e.preventDefault(); return; }
+    f.dataset.sent = "1";
+    setTimeout(() => f.querySelectorAll("button[type=submit]").forEach((b) => { b.disabled = true; }), 0);
+    setTimeout(() => reset(f), 15000);   // 응답이 오지 않으면 다시 보낼 수 있게
+  });
+  // 뒤로 가기로 돌아온 화면(bfcache)은 다시 제출할 수 있게
+  window.addEventListener("pageshow", () => document.querySelectorAll("form.submit-once").forEach(reset));
+})();

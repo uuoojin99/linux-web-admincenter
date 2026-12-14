@@ -77,6 +77,25 @@ class AuthTest(Base):
         r = self.c.post("/login", data={"username": ADMIN, "password": PASSWORD})
         self.assertEqual(r.status_code, 400)
 
+    def test_login_token_mismatch_from_same_origin_page(self):
+        """휴대폰 첫 로그인: 미리 불러오기 등으로 쿠키의 토큰이 화면 토큰과 어긋나도 같은 출처 제출이면 로그인된다."""
+        self.c.get("/login")
+        r = self.c.post("/login", data={"username": ADMIN, "password": PASSWORD, "csrf_token": "stale"},
+                        headers={"Origin": "http://localhost", "Sec-Fetch-Site": "same-origin"})
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self._session_user(), ADMIN)
+
+    def test_login_token_mismatch_cross_site_rejected(self):
+        self.c.get("/login")
+        for h in ({"Origin": "https://evil.example"}, {"Sec-Fetch-Site": "cross-site", "Origin": "http://localhost"},
+                  {"Origin": "null"}, {}):
+            r = self.c.post("/login", data={"username": ADMIN, "password": PASSWORD, "csrf_token": "stale"}, headers=h)
+            self.assertEqual(r.status_code, 400, h)
+            self.assertIsNone(self._session_user())
+            body = r.get_data(as_text=True)
+            self.assertIn('name="password"', body)            # 오류 화면이 아니라 새 토큰이 든 로그인 화면
+            self.assertRegex(body, r'name="csrf_token" value="[^"]+"')
+
     def test_login_success_and_logout(self):
         r = self.login()
         self.assertEqual(r.status_code, 302)
