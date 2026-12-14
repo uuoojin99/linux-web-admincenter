@@ -37,6 +37,14 @@ def api_content():
     return jsonify(d)
 
 
+@bp.get("/api/permissions/attrs")
+def api_attrs():
+    try:
+        return jsonify(collect("permissions.attrs", raw=request.args.get("path", "")))
+    except service.PathError as exc:
+        return ops.bad(str(exc))
+
+
 @bp.get("/api/permissions/usage")
 def api_usage():
     try:

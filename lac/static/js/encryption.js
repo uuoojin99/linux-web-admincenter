@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, jobPanel } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, jobPanel, takeParam } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const panel = jobPanel($("#jobs"), "encryption");
   let D = null;
@@ -23,11 +23,11 @@
     if (v) await act(send("/api/encryption/close", "POST", { name: m.name, confirm: v.confirm }), load);
   }
 
-  async function gpg(op) {
+  async function gpg(op, path = "") {
     const enc = op === "encrypt";
     const v = await form({ title: t(`encryption.gpg_${op}`), submit: t(`encryption.gpg_${op}`), intro: t(`encryption.gpg_${op}_intro`),
       fields: [
-        { name: "path", label: t("encryption.file"), required: true, placeholder: "/home/…",
+        { name: "path", label: t("encryption.file"), required: true, placeholder: "/home/…", value: path,
           pick: { mode: "file", need: "read", accept: enc ? null : (e) => /\.(gpg|pgp|asc)$/i.test(e.name) } },
         { name: "output", label: t("encryption.output"), help: t(`encryption.output_help_${op}`),
           // 폴더를 고르면 '<폴더>/<원래 이름>.gpg' (복호화는 확장자를 뗀 이름)
@@ -78,4 +78,8 @@
     actionButton(t("encryption.gpg_decrypt"), () => gpg("decrypt").catch(showError), { needsPriv: false }));
   $("#refresh").addEventListener("click", () => load().catch(showError));
   load().catch(showError);
+
+  // 파일 및 권한에서 넘어온 경우 (?encrypt=파일 / ?decrypt=파일)
+  const handed = takeParam("encrypt", "decrypt");
+  if (handed && handed.value.startsWith("/")) gpg(handed.key, handed.value).catch(showError);
 })();

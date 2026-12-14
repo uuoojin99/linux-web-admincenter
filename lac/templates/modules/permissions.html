@@ -23,8 +23,13 @@
     <div class="fx-actions" id="fx-new"></div>
     <p class="muted small hidden" id="via-root">{{ t('picker.via_root') }}</p>
     <p class="muted small hidden" id="list-note"></p>
-    <div class="table-wrap picker-list fx-list-wrap"><table aria-label="{{ t('permissions.children') }}">
-      <thead><tr><th>{{ t('permissions.col.name') }}</th><th class="num">{{ t('permissions.col.size') }}</th>
+    <div class="table-wrap picker-list fx-list-wrap"><table class="fx-table" id="fx-table" aria-label="{{ t('permissions.children') }}">
+      <colgroup><col data-col="name"><col data-col="size"><col data-col="mtime"></colgroup>
+      <thead><tr>
+        <th>{{ t('permissions.col.name') }}<span class="col-resize" data-col="name" role="separator" aria-orientation="vertical" tabindex="0"
+              aria-label="{{ t('files.resize_col', name=t('permissions.col.name')) }}" title="{{ t('files.resize_help') }}"></span></th>
+        <th class="num">{{ t('permissions.col.size') }}<span class="col-resize" data-col="size" role="separator" aria-orientation="vertical" tabindex="0"
+              aria-label="{{ t('files.resize_col', name=t('permissions.col.size')) }}" title="{{ t('files.resize_help') }}"></span></th>
         <th>{{ t('permissions.col.mtime') }}</th></tr></thead>
       <tbody id="fx-list"></tbody>
     </table></div>
@@ -50,9 +55,7 @@
         <p class="muted small" id="content-note"></p>
         <div class="fx-actions" id="content-actions"></div>
       </div>
-      <pre class="fx-content hidden" id="content-text"></pre>
-      <textarea class="fx-content fx-editor hidden" id="content-edit" spellcheck="false" autocomplete="off"
-                autocapitalize="off" wrap="off" aria-label="{{ t('files.editor') }}"></textarea>
+      <div class="hidden" id="content-editor"></div>
     </div>
     <div class="fx-panel hidden" data-panel="perm">
       <div id="info"></div>
@@ -69,4 +72,5 @@
   </section>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/permissions.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/editor.js') }}"></script>
+<script src="{{ url_for('static', filename='js/permissions.js') }}"></script>{% endblock %}

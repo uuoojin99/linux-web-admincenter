@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, fmt, fmtTime, jobPanel, pickPath } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, fmt, fmtTime, jobPanel, pickPath, takeParam } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const FORMATS = ["tar.gz", "tar.bz2", "tar.xz", "tar.zst", "zip"];
   const panel = jobPanel($("#jobs"), "compression", { onDone: (j) => {
@@ -24,15 +24,16 @@
       el("td", {}, e.issue ? chip(t(`compression.issue.${e.issue}`), "danger") : ""))));
   }
 
-  async function create() {
+  async function create(pre = {}) {
     const v = await form({
       title: t("compression.create"), submit: t("compression.create"),
       intro: t("compression.create_intro"),
       fields: [
         { name: "sources", label: t("compression.sources"), type: "textarea", required: true, help: t("compression.sources_help"),
-          pick: { mode: "multi", need: "read" } },
-        { name: "dest", label: t("compression.dest_dir"), required: true, placeholder: "/home/…", pick: { mode: "dir", need: "write" } },
-        { name: "name", label: t("compression.file_name"), required: true, help: t("compression.name_help") },
+          pick: { mode: "multi", need: "read" }, value: pre.sources || "" },
+        { name: "dest", label: t("compression.dest_dir"), required: true, placeholder: "/home/…", pick: { mode: "dir", need: "write" },
+          value: pre.dest || "" },
+        { name: "name", label: t("compression.file_name"), required: true, help: t("compression.name_help"), value: pre.name || "" },
         { name: "format", label: t("compression.format"), type: "select", value: "tar.gz", options: FORMATS.map((f) => ({ value: f })) },
       ],
       validate: (v) => {
@@ -78,4 +79,12 @@
   $("#op-slot").replaceChildren(
     actionButton(t("compression.create"), () => create().catch(showError), { needsPriv: false }),
     actionButton(t("compression.extract"), () => extract().catch(showError), { needsPriv: false }));
+
+  // 파일 및 권한에서 넘어온 경우 (?create=경로 / ?extract=압축 파일)
+  const handed = takeParam("create", "extract");
+  if (handed && handed.value.startsWith("/")) {
+    const p = handed.value.replace(/\/+$/, "") || "/";
+    if (handed.key === "extract") { $("#archive").value = p; extract().catch(showError); }
+    else create({ sources: p, dest: p.replace(/\/[^/]*$/, "") || "/", name: p.split("/").pop() || "archive" }).catch(showError);
+  }
 })();

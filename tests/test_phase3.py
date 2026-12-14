@@ -148,10 +148,21 @@ class HelperPlanTest(unittest.TestCase):
     def test_chmod_modes_and_recursion(self):
         f = str(ROOT / "README.md")
         self.assertEqual(plan("perm.chmod", {"path": f, "mode": "644"})[0].argv, ["/usr/bin/chmod", "--", "644", f])
-        for bad in ("4755", "2755", "6777", "888", "rwx", "7"):
-            self.assertCode("helper.mode_denied" if bad[0] in "246" and len(bad) == 4 else "helper.invalid",
-                            "perm.chmod", {"path": f, "mode": bad})
-        self.assertEqual(plan("perm.chmod", {"path": f, "mode": "1777"})[0].argv[-2], "1777")
+        for bad in ("888", "rwx", "7"):
+            self.assertCode("helper.invalid", "perm.chmod", {"path": f, "mode": bad})
+        # 특수 권한: 4자리는 앞에 0 을 붙여 정확히 그 값으로 (폴더의 setgid 도 지워지게)
+        self.assertEqual(plan("perm.chmod", {"path": f, "mode": "4755"})[0].argv, ["/usr/bin/chmod", "--", "04755", f])
+        self.assertEqual(plan("perm.chmod", {"path": f, "mode": "2711"})[0].argv[-2], "02711")
+        self.assertEqual(plan("perm.chmod", {"path": f, "mode": "0644"})[0].argv[-2], "00644")
+        for bad in ("4777", "4775", "2757", "4644", "1777", "1644"):   # 쓰기 가능한 setuid, 실행 없음, 파일 sticky
+            self.assertCode("helper.mode_denied", "perm.chmod", {"path": f, "mode": bad})
+        d = str(ROOT / "tests")
+        self.assertEqual(plan("perm.chmod", {"path": d, "mode": "2775"})[0].argv[-2], "02775")   # 공유 폴더
+        self.assertEqual(plan("perm.chmod", {"path": d, "mode": "1777"})[0].argv[-2], "01777")
+        self.assertEqual(plan("perm.chmod", {"path": d, "mode": "0755"})[0].argv[-2], "00755")
+        self.assertCode("helper.mode_denied", "perm.chmod", {"path": d, "mode": "4755"})           # setuid 폴더
+        self.assertCode("helper.mode_denied", "perm.chmod", {"path": str(ROOT), "mode": "2775", "recursive": True})
+        self.assertEqual(plan("perm.chmod", {"path": str(ROOT), "mode": "0755", "recursive": True})[0].argv[-2], "0755")
         self.assertCode("helper.invalid", "perm.chmod", {"path": f, "mode": "644", "recursive": True})  # 파일
         self.assertCode("helper.recursive_denied", "perm.chmod", {"path": "/var/log/apt", "mode": "755", "recursive": True})
         self.assertIn("-R", plan("perm.chmod", {"path": str(ROOT), "mode": "755", "recursive": True})[0].argv)

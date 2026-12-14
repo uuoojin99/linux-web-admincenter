@@ -59,7 +59,13 @@ def remote_blocked() -> bool:
         return va.get("state") == "disable"
     if ep in ("permissions.api_delete", "permissions.api_chmod", "permissions.api_chown", "permissions.api_acl"):
         d = request.get_json(silent=True) or {}   # 폴더 통째 삭제·하위 항목 전체 변경
-        return isinstance(d, dict) and d.get("recursive") is True
+        if not isinstance(d, dict):
+            return False
+        if ep == "permissions.api_chmod":   # setuid/setgid 는 휴대폰에서 실수로 붙이면 곧바로 권한 상승 통로가 된다
+            m = d.get("mode")
+            if isinstance(m, str) and len(m) == 4 and m[0] in "234567":
+                return True
+        return d.get("recursive") is True
     if ep == "packages.api_start":
         d = request.get_json(silent=True) or {}
         return isinstance(d, dict) and d.get("op") == "upgrade" and not d.get("packages")

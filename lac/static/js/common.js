@@ -782,6 +782,20 @@ window.LAC = (() => {
     });
   })();
 
+  // 다른 화면에서 넘겨받은 값 (?key=…): 읽고 주소에서 지운다 (새로고침해도 대화상자가 다시 열리지 않게)
+  function takeParam(...keys) {
+    const u = new URL(location.href);
+    for (const k of keys) {
+      const v = u.searchParams.get(k);
+      if (v) {
+        u.searchParams.delete(k);
+        history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+        return { key: k, value: v };
+      }
+    }
+    return null;
+  }
+
   return { t, el, chip, getJSON, send, showError, fmt, settings, priv, remote, host, hostWritable, actionButton, toast, act, form,
-           confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText, pickPath };
+           confirmTyped, confirmSimple, sortBy, fmtTime, jobPanel, copyText, pickPath, takeParam };
 })();

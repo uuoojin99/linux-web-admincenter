@@ -331,6 +331,8 @@ class RemoteSessionTest(RemoteBase):
                    ("post", "/api/packages/jobs", {"op": "upgrade", "packages": []}),
                    ("post", "/api/permissions/delete", {"path": "/srv/x", "recursive": True, "confirm": "x"}),
                    ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "755", "recursive": True}),
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "4755"}),     # setuid
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "2775"}),     # setgid
                    ("post", "/api/permissions/chown", {"path": "/srv/x", "owner": "root", "recursive": True}),
                    ("post", "/api/permissions/acl", {"path": "/srv/x", "op": "clear", "recursive": True})]
         for method, path, body in blocked:
@@ -340,7 +342,9 @@ class RemoteSessionTest(RemoteBase):
         allowed = [("post", "/api/network/eth0/up", {}), ("post", "/api/firewall/enable", {}),
                    ("post", "/api/packages/jobs", {"op": "upgrade", "packages": ["sl"]}),
                    ("post", "/api/permissions/delete", {"path": "/srv/x/file"}),
-                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "755"})]
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "755"}),
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "1777"}),     # sticky 는 허용
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "0755"})]
         for method, path, body in allowed:
             r = getattr(c._c, method)(path, json=body, headers=h, environ_overrides=c.overrides)
             self.assertNotIn((r.get_json() or {}).get("code"), ("remote.blocked", "auth.stepup_required"), path)

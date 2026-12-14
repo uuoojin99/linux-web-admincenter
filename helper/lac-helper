@@ -508,9 +508,36 @@ def plan_perm_chmod(p: dict) -> list[Step]:
     mode = _str(p, "mode", max_len=4)
     if not MODE_RE.match(mode):
         raise HelperError("helper.invalid", "mode must be octal like 755")
-    if len(mode) == 4 and int(mode[0]) & 0o6:
-        raise HelperError("helper.mode_denied", "setuid/setgid bits are not allowed")
-    return [Step([BIN["chmod"]] + (["-R"] if rec else []) + ["--", mode, path])]
+    special = int(mode[0]) if len(mode) == 4 else 0
+    if special:
+        check_special_mode(path, int(mode, 8), rec)
+    # 4자리로 받으면 특수 비트까지 정확히 그 값으로: GNU chmod 는 폴더의 setuid/setgid 를 숫자 모드로 지우려면
+    # 앞에 0 이 하나 더 있어야 한다 (00755). 3자리는 예전처럼 폴더의 setuid/setgid 를 그대로 둔다.
+    arg = "0" + mode if len(mode) == 4 and not rec else mode
+    return [Step([BIN["chmod"]] + (["-R"] if rec else []) + ["--", arg, path])]
+
+
+def check_special_mode(path: str, mode: int, recursive: bool) -> None:
+    """특수 권한(setuid 4·setgid 2·sticky 1) 규칙.
+    - 하위 전체 적용(-R) 불가: 폴더 안 모든 파일에 setuid/setgid 가 붙는 사고를 막는다.
+    - setuid: 일반 파일만. setgid: 일반 파일·폴더(공유 폴더용). sticky: 폴더만.
+    - setuid/setgid 파일은 그룹·기타 쓰기 금지(누구나 내용을 바꿔 그 권한으로 실행하는 것 방지), 실행 권한이 있어야 한다."""
+    sp = mode >> 9
+    if recursive:
+        raise HelperError("helper.mode_denied", "special bits cannot be applied recursively")
+    st = os.stat(path)
+    isdir, isreg = stat.S_ISDIR(st.st_mode), stat.S_ISREG(st.st_mode)
+    if not (isdir or isreg):
+        raise HelperError("helper.mode_denied", "special bits only on regular files and directories")
+    if sp & 4 and not isreg:
+        raise HelperError("helper.mode_denied", "setuid only on regular files")
+    if sp & 1 and not isdir:
+        raise HelperError("helper.mode_denied", "sticky only on directories")
+    if isreg and sp & 6:
+        if mode & 0o022:
+            raise HelperError("helper.mode_denied", "setuid/setgid file must not be group/other writable")
+        if not mode & 0o111:
+            raise HelperError("helper.mode_denied", "setuid/setgid file needs an execute bit")
 
 
 def plan_perm_chown(p: dict) -> list[Step]:
@@ -1634,6 +1661,47 @@ def plan_fs_usage(p: dict) -> list[Step]:
     return [Step(["usage", raw], func=lambda: fs_usage(real))]
 
 
+# ================================================================ 파일 속성 lsattr (F4, 읽기 전용)
+# ioctl FS_IOC_GETFLAGS 로 읽는다 (외부 명령 없음). 일반 파일·폴더만 (장치·FIFO 는 열 때 부작용이 있을 수 있어 제외).
+FS_IOC_GETFLAGS = 0x80086601
+FS_FLAG_LETTERS = (  # lsattr 표기 순서·문자
+    (0x1, "s"), (0x2, "u"), (0x8, "S"), (0x10000, "D"), (0x10, "i"), (0x20, "a"), (0x40, "d"), (0x80, "A"),
+    (0x4, "c"), (0x800, "E"), (0x4000, "j"), (0x1000, "I"), (0x8000, "t"), (0x20000, "T"), (0x80000, "e"),
+    (0x800000, "C"), (0x2000000, "x"), (0x40000000, "F"), (0x10000000, "N"), (0x20000000, "P"), (0x400, "m"),
+    (0x100000, "V"),
+)
+
+
+def read_flags(real: str) -> dict:
+    """{"flags": "ie", "supported": True}. 지원하지 않는 파일 시스템이면 supported False. 권한이 없으면 PermissionError."""
+    import fcntl
+    st = os.lstat(real)
+    if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+        return {"flags": None, "supported": False}
+    fd = os.open(real, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY | getattr(os, "O_CLOEXEC", 0))
+    try:
+        fst = os.fstat(fd)
+        if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
+            raise HelperError("helper.invalid", f"{real} changed")
+        buf = bytearray(8)
+        try:
+            fcntl.ioctl(fd, FS_IOC_GETFLAGS, buf)
+        except OSError:
+            return {"flags": None, "supported": False}
+        val = int.from_bytes(buf[:4], sys.byteorder)
+        return {"flags": "".join(ch for bit, ch in FS_FLAG_LETTERS if val & bit), "supported": True}
+    finally:
+        os.close(fd)
+
+
+def plan_fs_attrs(p: dict) -> list[Step]:
+    raw = _fs_abs(p.get("path"), "path")
+    real = os.path.realpath(raw)
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", real)
+    return [Step(["attrs", real], func=lambda: read_flags(real))]
+
+
 # ================================================================ 파일 내용 편집 (F3)
 # - UTF-8 텍스트 1 MiB 까지. 같은 폴더의 임시 파일에 쓰고 바꿔치기 (권한·소유자·xattr(ACL) 유지).
 # - expected: 화면이 열었을 때의 sha256. 다르면(그사이 바뀜) 거부, 바꿔치기 직전에 한 번 더 확인.
@@ -2576,7 +2644,7 @@ ACTIONS = {
     "cron.list": plan_cron_list, "cron.save": plan_cron_save,
     "disk.mount": plan_disk_mount, "disk.umount": plan_disk_umount,
     "integrity.hash": plan_integrity_hash, "integrity.tree": plan_integrity_tree,
-    "fs.list": plan_fs_list, "fs.read": plan_fs_read, "fs.usage": plan_fs_usage,
+    "fs.list": plan_fs_list, "fs.read": plan_fs_read, "fs.usage": plan_fs_usage, "fs.attrs": plan_fs_attrs,
     "fs.mkdir": plan_fs_mkdir, "fs.create": plan_fs_create, "fs.rename": plan_fs_rename,
     "fs.delete": plan_fs_delete, "fs.copy": plan_fs_copy, "fs.move": plan_fs_move,
     "fs.write": plan_fs_write, "fs.history": plan_fs_history, "fs.restore": plan_fs_restore,

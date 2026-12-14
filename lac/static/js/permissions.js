@@ -1,7 +1,7 @@
 "use strict";
 // 파일 및 권한: 왼쪽 탐색기(현재 폴더 목록) + 오른쪽 선택 항목(내용·권한·ACL·상세)
 (() => {
-  const { t, el, send, getJSON, showError, actionButton, act, form, confirmSimple, confirmTyped, fmt, fmtTime, toast } = window.LAC;
+  const { t, el, send, getJSON, showError, actionButton, act, form, confirmSimple, confirmTyped, fmt, fmtTime, toast, priv } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const LS_HIDDEN = "lac.files.hidden", LS_SORT = "lac.files.sort", LS_TAB = "lac.files.tab";
   let DIR = null;          // 현재 폴더 (inspect 결과, children 포함)
@@ -49,11 +49,12 @@
     const body = rows.map((c) => {
       const dir = isDir(c);
       const on = !!SEL && SEL.path === c.path;
+      const full = c.name + (dir ? "/" : "") + (c.target ? ` → ${c.target}` : "");
       const tr = el("tr", { class: `picker-row${on ? " picked" : ""}`, tabindex: "0", "aria-selected": String(on), "data-path": c.path },
-        el("td", { class: "mono fx-name" }, el("span", { class: "picker-icon", "aria-hidden": "true" }, dir ? "📁" : "📄"),
+        el("td", { class: "mono fx-name", title: full }, el("span", { class: "picker-icon", "aria-hidden": "true" }, dir ? "📁" : "📄"),
           c.name + (dir ? "/" : ""), c.target ? el("span", { class: "muted" }, ` → ${c.target}`) : null),
         el("td", { class: "num small" }, dir || c.size == null ? "" : fmt.bytes(c.size)),
-        el("td", { class: "small nowrap" }, c.mtime ? fmtTime(c.mtime) : ""));
+        el("td", { class: "small mono-num", title: c.mtime ? fmtTime(c.mtime) : "" }, c.mtime ? shortTime(c.mtime) : ""));
       const open = () => (dir ? go(c.path) : select(c.path)).catch(showError);
       tr.addEventListener("click", open);
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
@@ -62,6 +63,59 @@
     $("#fx-list").replaceChildren(...(body.length ? body : [el("tr", {}, el("td", { colspan: "3", class: "muted small" }, t("files.empty")))]));
     $("#up").disabled = !DIR.parent;
   }
+
+  // 목록용 짧은 시각 (2026-12-14 12:49). 전체 시각은 마우스를 올리면 보인다
+  const pad2 = (n) => String(n).padStart(2, "0");
+  function shortTime(ts) {
+    const d = new Date(ts * 1000);
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  // ------------------------------------------------------------ 목록 열 너비 조절 (이름·크기 경계를 끌거나 ←→, 두 번 누르면 기본값)
+  const LS_COLS = "lac.files.cols";
+  const COL_MIN = { name: 120, size: 56 };
+  let COLS = (() => { try { return JSON.parse(localStorage.getItem(LS_COLS)) || {}; } catch { return {}; } })();
+  function applyCols() {
+    const table = $("#fx-table"), wrap = table.parentElement;
+    const avail = wrap.clientWidth;
+    if (!avail) return;
+    const timeShown = table.querySelector("th:nth-child(3)").offsetParent !== null;
+    const size = Math.max(COL_MIN.size, COLS.size || 72);
+    const timeMin = timeShown ? 128 : 0;
+    const name = Math.max(COL_MIN.name, COLS.name || avail - size - timeMin);
+    const time = timeShown ? Math.max(timeMin, avail - name - size) : 0;
+    const cols = table.querySelectorAll("col");
+    cols[0].style.width = `${name}px`; cols[1].style.width = `${size}px`; cols[2].style.width = `${time}px`;
+    table.style.width = `${Math.max(avail, name + size + time)}px`;
+  }
+  function saveCols() { localStorage.setItem(LS_COLS, JSON.stringify(COLS)); }
+  function currentWidth(col) { return $(`#fx-table col[data-col=${col}]`).getBoundingClientRect().width; }
+  document.querySelectorAll("#fx-table .col-resize").forEach((h) => {
+    const col = h.dataset.col;
+    h.addEventListener("click", (e) => e.stopPropagation());
+    h.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      const start = e.clientX, from = currentWidth(col);
+      document.documentElement.classList.add("col-resizing");
+      const move = (ev) => { COLS[col] = Math.max(COL_MIN[col], Math.round(from + ev.clientX - start)); applyCols(); };
+      const up = () => {
+        h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up);
+        document.documentElement.classList.remove("col-resizing");
+        saveCols();
+      };
+      h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+    });
+    h.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      COLS[col] = Math.max(COL_MIN[col], Math.round(currentWidth(col) + (e.key === "ArrowRight" ? 16 : -16)));
+      applyCols(); saveCols();
+    });
+    h.addEventListener("dblclick", () => { delete COLS[col]; applyCols(); saveCols(); });
+  });
+  if (window.ResizeObserver) new ResizeObserver(() => applyCols()).observe($("#fx-table").parentElement);
+  else window.addEventListener("resize", applyCols);
 
   // ------------------------------------------------------------ 오른쪽: 선택 항목
   function setTab(name) {
@@ -212,16 +266,97 @@
     add(t("files.ctime"), x.ctime ? fmtTime(x.ctime) : null);
     add("inode", x.inode != null ? String(x.inode) : null);
     add(t("files.nlink"), x.nlink != null ? String(x.nlink) : null);
-    $("#detail").replaceChildren(kv, d.detail ? "" : el("p", { class: "muted small" }, t("files.detail_limited")));
+    // F4: 속성(lsattr)·폴더 용량·파일 해시
+    const attrBox = el("span", { class: "muted" }, t("common.loading"));
+    add(t("files.attrs"), attrBox);
+    loadAttrs(d, attrBox);
+    const target = d.type === "link" ? d.real : d.path;
+    if (isDir(d)) add(t("files.usage"), lazyValue(t("files.calc"), () => usageText(target)));
+    else if (d.type === "file" || (d.type === "link" && d.target_type === "file")) add("SHA-256", lazyValue(t("files.calc"), () => sha256Of(target)));
+    $("#detail").replaceChildren(kv, d.detail ? "" : el("p", { class: "muted small" }, t("files.detail_limited")), handoff(d));
+  }
+
+  // 누르면 계산해서 그 자리에 결과를 넣는 칸 (큰 폴더·파일은 오래 걸릴 수 있어 자동으로 하지 않는다)
+  function lazyValue(label, compute) {
+    const box = el("span", { class: "fx-lazy" });
+    const b = el("button", { type: "button", class: "btn small-btn" }, label);
+    b.addEventListener("click", async () => {
+      b.disabled = true; b.textContent = t("common.loading");
+      try { box.replaceChildren(await compute()); }
+      catch (e) { box.replaceChildren(el("span", { class: "error" }, e.message)); }
+    });
+    box.append(b);
+    return box;
+  }
+
+  async function usageText(path) {
+    const u = await getJSON("/api/permissions/usage?path=" + encodeURIComponent(path));
+    return el("span", {}, `${fmt.bytes(u.bytes)} · ${t("files.usage_counts", { files: u.files.toLocaleString(), dirs: u.dirs.toLocaleString() })}`,
+      u.partial ? el("span", { class: "caution-text" }, ` (${t("files.usage_partial")})`) : null,
+      u.via === "root" ? el("span", { class: "muted small" }, ` · ${t("files.read_as_root")}`) : null);
+  }
+
+  // 해시는 무결성 화면과 같은 API (노드·root 읽기·감사 기록 규칙도 같다). LAC 계정이 못 읽으면 root 로 다시 시도
+  async function sha256Of(path) {
+    let r;
+    try { r = await send("/api/integrity/hash", "POST", { path, algorithms: ["sha256"], root: false }); }
+    catch (e) {
+      if (e.code !== "integrity.permission" || !priv) throw e;
+      r = await send("/api/integrity/hash", "POST", { path, algorithms: ["sha256"], root: true });
+    }
+    return el("span", {}, el("code", { class: "hash" }, r.hashes.sha256),
+      r.root ? el("span", { class: "muted small" }, ` · ${t("files.read_as_root")}`) : null);
+  }
+
+  // lsattr: 문자마다 칩, 변경 불가(i)·추가만(a)은 눈에 띄게
+  async function loadAttrs(d, box) {
+    try {
+      const a = await getJSON("/api/permissions/attrs?path=" + encodeURIComponent(d.path));
+      if (!a.supported) { box.replaceChildren(t(a.supported === false ? "files.attrs_unsupported" : "files.attrs_unknown")); return; }
+      const letters = [...(a.flags || "")];
+      box.className = "fx-attrs";
+      box.replaceChildren(...(letters.length ? letters.map((c) => el("span", {
+        class: `chip ${"ia".includes(c) ? "supp" : "muted-chip"}`, title: t(`files.attr.${c}`) === `files.attr.${c}` ? c : t(`files.attr.${c}`) },
+        el("b", { class: "mono" }, c), " ", t(`files.attr.${c}`) === `files.attr.${c}` ? "" : t(`files.attr.${c}`))) : [el("span", { class: "muted" }, t("files.attrs_none"))]),
+        el("code", { class: "muted small" }, `lsattr -d ${d.path}`));
+    } catch (e) { box.replaceChildren(el("span", { class: "muted" }, e.message)); }
+  }
+
+  // 다른 화면으로 넘기기 (F4): 그 화면이 경로를 채운 대화상자를 연다
+  const ARCHIVE_RE = /\.(tar\.(gz|bz2|xz|zst)|tgz|tbz2|txz|tzst|tar|zip|gz|bz2|xz|zst)$/i;
+  function handoff(d) {
+    const dir = isDir(d);
+    const file = d.type === "file" || (d.type === "link" && d.target_type === "file");
+    if (!dir && !file) return "";
+    const q = (page, key) => `/${page}?${key}=${encodeURIComponent(d.path)}`;
+    const link = (href, icon, label) => el("a", { class: "btn fx-handoff-btn", href }, el("span", { class: "nav-ic g-" + icon[1] }, svgUse(icon[0])), label);
+    const items = [
+      file && ARCHIVE_RE.test(d.name) ? link(q("compression", "extract"), ["archive", "file"], t("files.to_extract"))
+        : link(q("compression", "create"), ["archive", "file"], t("files.to_compress")),
+      file ? (/\.(gpg|pgp|asc)$/i.test(d.name) ? link(q("encryption", "decrypt"), ["key", "sec"], t("files.to_decrypt"))
+        : link(q("encryption", "encrypt"), ["key", "sec"], t("files.to_encrypt"))) : null,
+      file ? link(q("integrity", "hash"), ["check-shield", "sec"], t("files.to_hash"))
+        : link(q("integrity", "baseline"), ["check-shield", "sec"], t("files.to_baseline")),
+      link(q("backup", "source"), ["save", "file"], t("files.to_backup")),
+    ];
+    return el("div", { class: "fx-handoff" }, el("h3", {}, t("files.handoff")), el("div", { class: "fx-handoff-row" }, ...items));
+  }
+  function svgUse(id) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg"), use = document.createElementNS(NS, "use");
+    svg.setAttribute("class", "icon"); svg.setAttribute("aria-hidden", "true");
+    use.setAttribute("href", `${document.querySelector('link[rel=stylesheet]').href.replace(/css\/style\.css.*$/, "")}icons.svg#i-${id}`);
+    svg.append(use);
+    return svg;
   }
 
   async function loadContent(d) {
-    const note = $("#content-note"), pre = $("#content-text");
+    const note = $("#content-note"), box = $("#content-editor");
     const seq = ++contentSeq;
     endEdit();
     CONTENT = null;
     $("#content-actions").replaceChildren();
-    pre.classList.add("hidden"); pre.textContent = "";
+    box.classList.add("hidden");
     if (isDir(d)) {
       note.textContent = t("files.content_dir");
       return;
@@ -246,11 +381,12 @@
     const lines = c.text ? c.text.split("\n").length - (c.text.endsWith("\n") ? 1 : 0) : 0;
     note.textContent = [t("files.content_info", { lines, size: fmt.bytes(c.size) }), c.via === "root" ? t("files.via_root") : ""]
       .filter(Boolean).join(" · ");
-    pre.textContent = c.text;
-    pre.classList.remove("hidden");
     const crlf = c.text.includes("\r\n");
     const mixed = crlf ? /\r(?!\n)|(?<!\r)\n/.test(c.text) : c.text.includes("\r");
     CONTENT = { path: c.path, text: c.text, sha256: c.sha256, crlf, mixed };
+    editor().setValue(viewText(), c.path);
+    editor().setReadOnly(true);
+    box.classList.remove("hidden");
     renderContentActions(d);
   }
 
@@ -269,27 +405,37 @@
     box.replaceChildren(edit, actionButton(t("files.history"), () => showHistory(d)));
   }
 
+  // 보기와 편집은 같은 편집기 (보기에서는 읽기 전용: 구문 강조·줄 번호·찾기·줄 이동은 그대로)
+  let EDITOR = null;
+  function editor() {
+    if (!EDITOR) {
+      EDITOR = window.LACEditor.create({ label: t("files.editor"), onSave: () => { if (EDITING) saveEdit(); } });
+      $("#content-editor").replaceChildren(EDITOR.el);
+    }
+    return EDITOR;
+  }
+  // 편집기는 줄 끝을 \n 으로 다룬다. CRLF 파일은 저장할 때 다시 \r\n 으로 (섞인 파일은 보기만)
+  const viewText = () => CONTENT.text.replace(/\r\n?/g, "\n");
+
   function startEdit() {
     if (!CONTENT) return;
-    const ta = $("#content-edit");
-    ta.value = CONTENT.crlf ? CONTENT.text.replace(/\r\n/g, "\n") : CONTENT.text;
     EDITING = true;
-    $("#content-text").classList.add("hidden");
-    ta.classList.remove("hidden");
-    ta.focus();
-    ta.setSelectionRange(0, 0);
+    const ed = editor();
+    ed.setReadOnly(false);
+    ed.focus();
     renderContentActions(SEL);
   }
 
   function endEdit() {
+    const was = EDITING;
     EDITING = false;
-    $("#content-edit").classList.add("hidden");
-    $("#content-edit").value = "";
-    if (CONTENT) $("#content-text").classList.remove("hidden");
+    if (!EDITOR) return;
+    if (was && CONTENT) EDITOR.setValue(viewText(), CONTENT.path);   // 고치다 만 내용 버림
+    EDITOR.setReadOnly(true);
   }
 
   const editedText = () => {
-    const v = $("#content-edit").value;
+    const v = EDITOR ? EDITOR.value() : "";
     return CONTENT && CONTENT.crlf ? v.replace(/\n/g, "\r\n") : v;
   };
   const dirty = () => EDITING && CONTENT && editedText() !== CONTENT.text;
@@ -368,7 +514,9 @@
       return;   // 편집 내용은 그대로 둔다
     }
     toast(t("common.done"), "ok", (r.commands || []).map((c) => "# " + c).join("\n") + (r.history ? "\n" + t("files.saved_history") : ""));
-    endEdit();
+    EDITING = false;   // 저장한 내용 그대로 두고 읽기 전용으로 (곧 다시 읽어 옴)
+    EDITOR.markSaved();
+    EDITOR.setReadOnly(true);
     await select(SEL.path, false);
   }
 
@@ -445,11 +593,27 @@
   const recursiveField = (d) => d.type === "dir" && !d.policy.recursive
     ? [{ name: "recursive", label: t("permissions.recursive"), type: "checkbox", help: t("permissions.recursive_help") }] : [];
 
-  // ------------------------------------------------------------ chmod (체크박스 ↔ 8진수 동기화)
+  // ------------------------------------------------------------ chmod (체크박스 ↔ 8진수 4자리 동기화, 특수 권한 포함)
+  // helper 와 같은 규칙: setuid 는 일반 파일만, setgid 는 파일·폴더, sticky 는 폴더만, 하위 전체 적용에는 쓸 수 없다.
+  // setuid/setgid 파일은 그룹·기타 쓰기 금지, 실행 권한 필요.
+  function specialProblem(d, mode, recursive) {
+    const sp = mode >> 9;
+    if (!sp) return null;
+    const dir = d.type === "dir", file = d.type === "file";
+    if (recursive) return t("permissions.special_no_recursive");
+    if (!dir && !file) return t("permissions.special_type");
+    if (sp & 4 && !file) return t("permissions.special_suid_file");
+    if (sp & 1 && !dir) return t("permissions.special_sticky_dir");
+    if (file && sp & 6 && mode & 0o022) return t("permissions.special_writable");
+    if (file && sp & 6 && !(mode & 0o111)) return t("permissions.special_exec");
+    return null;
+  }
+
   async function chmodDialog(d) {
     const grid = el("div", { class: "perm-grid" }, el("span"), ...["r", "w", "x"].map((p) => el("b", { class: "small" }, t(`permissions.bit.${p}`))));
     const boxes = {};
-    const octal = el("input", { type: "text", value: d.mode.slice(-3), maxlength: "4", class: "mono", "aria-label": t("permissions.col.octal") });
+    const cur = /^[0-7]{4}$/.test(d.mode) ? d.mode : `0${d.mode.slice(-3)}`;
+    const octal = el("input", { type: "text", value: cur, maxlength: "4", class: "mono", inputmode: "numeric", "aria-label": t("permissions.col.octal") });
     for (const who of ["u", "g", "o"]) {
       grid.append(el("span", {}, t(`permissions.who.${who}`)));
       for (const [i, p] of ["r", "w", "x"].entries()) {
@@ -458,25 +622,75 @@
         grid.append(el("label", {}, cb));
       }
     }
+    // 특수 권한: 대상 종류에 맞지 않는 것은 처음부터 끈다 (이미 붙어 있으면 해제만 가능)
+    const SPECIAL = [["suid", 4, "u+s"], ["sgid", 2, "g+s"], ["sticky", 1, "+t"]];
+    const curSp = Number(cur[0]);
+    const special = el("div", { class: "perm-special" });
+    const sboxes = {};
+    for (const [k, bit, sym] of SPECIAL) {
+      const cb = el("input", { type: "checkbox" });
+      const fits = k === "suid" ? d.type === "file" : k === "sticky" ? d.type === "dir" : d.type === "file" || d.type === "dir";
+      if (!fits && !(curSp & bit)) cb.disabled = true;
+      sboxes[k] = [cb, bit];
+      special.append(el("label", { class: `perm-special-item${cb.disabled ? " disabled" : ""}`, title: t(`permissions.special.${k}_help`) },
+        cb, el("span", {}, el("b", {}, t(`permissions.special.${k}`)), " ", el("code", {}, sym)),
+        el("small", { class: "muted" }, t(`permissions.special.${k}_${d.type === "dir" ? "dir" : "file"}`))));
+    }
+    const warn = el("p", { class: "warn-text small hidden" });
     const fromOctal = () => {
-      const m = octal.value.slice(-3);
-      if (!/^[0-7]{3}$/.test(m)) return;
-      ["u", "g", "o"].forEach((w, i) => ["r", "w", "x"].forEach((p) => { const [cb, bit] = boxes[`${w}${p}`]; cb.checked = (Number(m[i]) & bit) !== 0; }));
+      const m = octal.value.padStart(4, "0");
+      if (!/^[0-7]{4}$/.test(m)) return;
+      ["u", "g", "o"].forEach((w, i) => ["r", "w", "x"].forEach((p) => { const [cb, bit] = boxes[`${w}${p}`]; cb.checked = (Number(m[i + 1]) & bit) !== 0; }));
+      Object.values(sboxes).forEach(([cb, bit]) => { cb.checked = (Number(m[0]) & bit) !== 0; });
+      check();
     };
     const toOctal = () => {
       const digits = ["u", "g", "o"].map((w) => ["r", "w", "x"].reduce((s, p) => s + (boxes[`${w}${p}`][0].checked ? boxes[`${w}${p}`][1] : 0), 0));
-      const sticky = octal.value.length === 4 ? octal.value[0] : "";
-      octal.value = sticky + digits.join("");
+      const sp = Object.values(sboxes).reduce((s, [cb, bit]) => s + (cb.checked ? bit : 0), 0);
+      octal.value = String(sp) + digits.join("");
+      check();
+    };
+    let recursiveBox = null;
+    const modeNum = () => (/^[0-7]{3,4}$/.test(octal.value) ? parseInt(octal.value, 8) : null);
+    const check = () => {
+      const m = modeNum();
+      const sp = m == null ? 0 : m >> 9;
+      const msgs = [];
+      if (sp & 6 && d.type === "file" && !((curSp & 6) === (sp & 6))) msgs.push(t("permissions.special_risk"));
+      const prob = m == null ? null : specialProblem(d, m, !!recursiveBox?.checked);
+      if (prob) msgs.push(prob);
+      warn.textContent = msgs.join(" ");
+      warn.classList.toggle("hidden", !msgs.length);
     };
     fromOctal();
     octal.addEventListener("input", fromOctal);
     Object.values(boxes).forEach(([cb]) => cb.addEventListener("change", toOctal));
+    Object.values(sboxes).forEach(([cb]) => cb.addEventListener("change", toOctal));
     const intro = el("div", {}, el("p", { class: "muted" }, t("permissions.chmod_intro", { path: d.path, mode: d.mode })), grid,
-      el("label", { class: "field" }, t("permissions.col.octal"), octal), el("small", { class: "muted" }, t("permissions.chmod_help")));
-    const v = await form({ title: `chmod · ${d.name}`, intro, fields: recursiveField(d), submit: t("common.apply"),
-      validate: () => (/^[0-7]{3,4}$/.test(octal.value) ? null : t("permissions.invalid_mode")) });
+      el("p", { class: "perm-special-title small" }, el("b", {}, t("permissions.special_title"))), special,
+      el("label", { class: "field" }, t("permissions.col.octal"), octal), el("small", { class: "muted" }, t("permissions.chmod_help")), warn);
+    const dlg = form({ title: `chmod · ${d.name}`, intro, fields: recursiveField(d), submit: t("common.apply"),
+      validate: (v) => {
+        const m = modeNum();
+        if (m == null) return t("permissions.invalid_mode");
+        return specialProblem(d, m, !!v.recursive);
+      } });
+    // 하위 전체 적용 체크박스가 생기면 바뀔 때마다 경고를 다시 계산
+    requestAnimationFrame(() => {
+      recursiveBox = document.querySelector('dialog[open] input[id^="f-recursive-"]');
+      if (recursiveBox) recursiveBox.addEventListener("change", check);
+    });
+    const v = await dlg;
     if (!v) return;
-    await act(send("/api/permissions/chmod", "POST", { path: d.path, mode: octal.value, recursive: !!v.recursive }), reload);
+    const mode = octal.value.padStart(4, "0");
+    const sp = parseInt(mode, 8) >> 9;
+    // setuid/setgid 를 새로 붙이는 파일: 이름을 직접 입력해 한 번 더 확인
+    if (d.type === "file" && (sp & 6) & ~(curSp & 6)) {
+      const ok = await confirmTyped({ title: t("permissions.special_confirm_title"), expect: d.name, submit: t("common.apply"),
+        message: t("permissions.special_confirm_body", { path: d.path, mode }) });
+      if (!ok) return;
+    }
+    await act(send("/api/permissions/chmod", "POST", { path: d.path, mode, recursive: !!v.recursive }), reload);
   }
 
   async function chownDialog(d, what) {

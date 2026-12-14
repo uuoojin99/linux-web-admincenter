@@ -48,6 +48,7 @@ PRIVILEGED_ACTIONS: dict[str, str] = {
     "fs.list": "디렉터리 목록 조회 (경로 선택기, root 읽기 전용 - 이름·권한·크기만)",
     "fs.read": "파일 내용 보기 (root 읽기 전용, 1 MiB 까지, 비밀번호 해시·개인 키·LAC 데이터 제외)",
     "fs.usage": "폴더 용량·항목 수 (root 읽기 전용)",
+    "fs.attrs": "파일 속성 lsattr (root 읽기 전용)",
     "fs.mkdir": "폴더 만들기", "fs.create": "빈 파일 만들기", "fs.rename": "이름 바꾸기",
     "fs.delete": "파일·폴더 삭제 (휴지통 없음)", "fs.copy": "복사", "fs.move": "이동",
     "fs.write": "파일 내용 저장 (UTF-8 1 MiB, 바꿔치기, root 로 쓰면 이전 내용 보관)",

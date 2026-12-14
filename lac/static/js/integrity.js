@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, jobPanel, priv, pickPath } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, jobPanel, priv, pickPath, takeParam } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const enc = encodeURIComponent;
   let D = null;
@@ -55,13 +55,13 @@
     catch (err) { toast(t("common.failed"), "fail", err.message); }
   }
 
-  async function addBaseline(prev = null) {
+  async function addBaseline(prev = null, pre = {}) {
     const v = await form({
       title: prev ? t("integrity.rebaseline_title", { name: prev.name }) : t("integrity.add_baseline"),
       intro: prev ? t("integrity.rebaseline_intro") : t("integrity.baseline_intro"), submit: t("integrity.create_baseline"),
       fields: prev ? [] : [
-        { name: "name", label: t("integrity.col.name"), required: true, help: t("integrity.name_help") },
-        { name: "path", label: t("integrity.dir_path"), required: true, placeholder: "/etc", pick: { mode: "dir", start: "/etc" } },
+        { name: "name", label: t("integrity.col.name"), required: true, help: t("integrity.name_help"), value: pre.name || "" },
+        { name: "path", label: t("integrity.dir_path"), required: true, placeholder: "/etc", pick: { mode: "dir", start: "/etc" }, value: pre.path || "" },
         { name: "algorithm", label: t("integrity.col.algorithm"), type: "select", value: "sha256", options: D.algorithms.map((a) => ({ value: a, label: a.toUpperCase() })) },
         { name: "root", label: t("integrity.use_root_tree"), type: "checkbox", value: false },
       ],
@@ -117,5 +117,18 @@
     if (p) $("#hash-path").value = p;
   });
   $("#compare-slot").replaceChildren(actionButton(t("integrity.compare"), () => compare().catch(showError), { needsPriv: false }));
-  load().catch(showError);
+  // 파일 및 권한에서 넘어온 경우: ?hash=파일 → 해시 칸 채우고 바로 계산, ?baseline=폴더 → 기준선 만들기
+  const handed = takeParam("hash", "baseline");
+  load().then(() => {
+    if (!handed || !handed.value.startsWith("/")) return;
+    if (handed.key === "hash") {
+      $("#hash-path").value = handed.value;
+      $("#hash-path").scrollIntoView({ behavior: "smooth", block: "center" });
+      $("#hash-form").requestSubmit();
+    } else {
+      const base = handed.value.replace(/\/+$/, "").split("/").pop() || "root";
+      addBaseline(null, { path: handed.value, name: base.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "files" })
+        .catch(showError);
+    }
+  }).catch(showError);
 })();

@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, pickPath } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, toast, form, confirmTyped, act, fmt, fmtTime, pickPath, takeParam } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const enc = encodeURIComponent;
   let D = null, selected = null, jobTimer = null, openJob = null;
@@ -19,14 +19,14 @@
     || t("backup.restore_target_help");
   const SRC_SHORTCUTS = ["/etc", "/home", "/root", "/srv", "/opt", "/var", "/"];
 
-  async function editProfile(p = null) {
+  async function editProfile(p = null, pre = {}) {
     const sched = p ? p.schedule : "0 2 * * *";
     let lastPreset = PRESETS.includes(sched) ? sched : "custom";
     const v = await form({
       title: p ? t("backup.edit_title", { name: p.name }) : t("backup.add"), submit: t("common.save"), intro: t("backup.profile_intro"),
       fields: [
         ...(p ? [] : [{ name: "name", label: t("backup.col.name"), required: true, help: t("backup.name_help") }]),
-        { name: "sources", label: t("backup.col.sources"), type: "textarea", required: true, value: p ? p.sources.join("\n") : "", help: t("backup.sources_help"),
+        { name: "sources", label: t("backup.col.sources"), type: "textarea", required: true, value: p ? p.sources.join("\n") : (pre.sources || ""), help: t("backup.sources_help"),
           pick: { mode: "multi", start: "/etc", shortcuts: SRC_SHORTCUTS } },
         { name: "dest", label: t("backup.col.dest"), value: p ? p.dest : "", help: t("backup.dest_help"),
           pick: { mode: "dir", start: "/var/backups/lac", shortcuts: DEST_ROOTS, allow: destOk } },
@@ -226,5 +226,9 @@
   }
   $("#add-slot").replaceChildren(actionButton(t("backup.add"), () => editProfile().catch(showError)));
   $("#refresh").addEventListener("click", () => load().catch(showError));
-  load().catch(showError);
+  // 파일 및 권한에서 넘어온 경우 (?source=경로): 그 경로를 백업하는 새 프로필
+  const handed = takeParam("source");
+  load().then(() => {
+    if (handed && handed.value.startsWith("/") && D && D.available) editProfile(null, { sources: handed.value }).catch(showError);
+  }).catch(showError);
 })();

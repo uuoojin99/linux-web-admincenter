@@ -202,7 +202,7 @@ class PickerWiringTest(unittest.TestCase):
 
     def test_common(self):
         s = self.js("common.js")
-        for k in ("function pickPath(", "f.pick", "picker.locked_note", "/api/fs/list", "pickPath };",
+        for k in ("function pickPath(", "f.pick", "picker.locked_note", "/api/fs/list", "pickPath, takeParam };",
                   "current: multi || f.pick.join ? null : typed"):
             self.assertIn(k, s)
 

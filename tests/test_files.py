@@ -609,3 +609,96 @@ class FsWriteApiTest(Base):
         with mock.patch("lac.core.ops.query", return_value=None):
             d = self.c.get("/api/permissions/history?path=/srv/a.conf").get_json()
         self.assertEqual(d["versions"], [])
+
+
+# ====================================================================== F4: 속성(lsattr)·넘기기
+class FlagsTest(unittest.TestCase):
+    def test_matches_lsattr(self):
+        lsattr = shutil.which("lsattr")
+        if not lsattr:
+            self.skipTest("lsattr 없음")
+        for p in ("/etc/hosts", "/tmp", os.path.expanduser("~")):
+            got = H.read_flags(p)
+            cp = subprocess.run([lsattr, "-d", p], capture_output=True, text=True)
+            if cp.returncode or not got["supported"]:
+                continue
+            want = "".join(c for c in cp.stdout.split()[0] if c != "-")
+            self.assertEqual(got["flags"], want, p)
+
+    def test_special_files_not_opened(self):
+        self.assertEqual(H.read_flags("/dev/null"), {"flags": None, "supported": False})
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        fifo = os.path.join(d, "f")
+        os.mkfifo(fifo)
+        self.assertFalse(H.read_flags(fifo)["supported"])
+        os.symlink("/etc/hosts", os.path.join(d, "ln"))
+        self.assertFalse(H.read_flags(os.path.join(d, "ln"))["supported"])   # 링크 자체는 열지 않음
+
+    def test_registered(self):
+        self.assertIn("fs.attrs", H.ACTIONS)
+        self.assertIn("fs.attrs", privilege.PRIVILEGED_ACTIONS)
+        steps = H.plan("fs.attrs", {"path": "/etc/hosts"})
+        self.assertEqual(steps[0].show, ["attrs", "/etc/hosts"])
+
+
+class AttrsApiTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.login()
+
+    def test_lac_read(self):
+        d = self.c.get("/api/permissions/attrs?path=/etc/hosts").get_json()
+        self.assertEqual(d["via"], "lac")
+        self.assertIn("supported", d)
+
+    def test_falls_back_to_helper(self):
+        from lac.modules.permissions import service
+        with mock.patch.object(service.helper_module(), "read_flags", side_effect=PermissionError), \
+                mock.patch("lac.core.ops.query", return_value={"data": {"flags": "i", "supported": True}}) as q:
+            d = self.c.get("/api/permissions/attrs?path=/root/x").get_json()
+        q.assert_called_once_with("fs.attrs", {"path": "/root/x"})
+        self.assertEqual((d["flags"], d["via"]), ("i", "root"))
+
+    def test_bad_path(self):
+        r = self.c.get("/api/permissions/attrs?path=relative")
+        self.assertEqual(r.status_code, 400)
+
+    def test_handoff_targets_read_params(self):
+        """넘겨받는 화면들이 takeParam 으로 경로를 읽는다 (화면 스크립트에 연결돼 있는지)."""
+        js = {m: Path(ROOT, "lac/static/js", f"{m}.js").read_text() for m in ("compression", "encryption", "integrity", "backup")}
+        self.assertIn('takeParam("create", "extract")', js["compression"])
+        self.assertIn('takeParam("encrypt", "decrypt")', js["encryption"])
+        self.assertIn('takeParam("hash", "baseline")', js["integrity"])
+        self.assertIn('takeParam("source")', js["backup"])
+
+
+# ====================================================================== G: 편집기·특수 권한·목록 열
+class EditorWiringTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.login()
+
+    def test_page_loads_editor_before_permissions(self):
+        html = self.c.get("/permissions").get_data(as_text=True)
+        self.assertLess(html.index("js/editor.js"), html.index("js/permissions.js"))
+        self.assertIn('id="content-editor"', html)
+        self.assertIn('class="col-resize"', html)
+
+    def test_languages_and_i18n(self):
+        js = Path(ROOT, "lac/static/js/editor.js").read_text()
+        langs = ["plain", "apache", "nginx", "sshd", "systemd", "ini", "named", "zone", "yaml", "json", "shell"]
+        self.assertIn("const LANG_ORDER = " + json.dumps(langs), js)
+        self.assertNotIn(".innerHTML", js)
+        for lang in ("ko", "en"):
+            cat = json.loads(Path(ROOT, f"lac/i18n/{lang}.json").read_text())
+            for k in langs:
+                self.assertIn(f"editor.lang.{k}", cat)
+            for i in range(11):
+                self.assertIn(f"editor.key.{i}", cat)
+
+    def test_special_bits_ui_matches_helper_rules(self):
+        js = Path(ROOT, "lac/static/js/permissions.js").read_text()
+        for k in ("special_no_recursive", "special_suid_file", "special_sticky_dir", "special_writable", "special_exec"):
+            self.assertIn(f"permissions.{k}", js)
+        self.assertIn("confirmTyped({ title: t(\"permissions.special_confirm_title\")", js)

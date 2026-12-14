@@ -177,6 +177,23 @@ def usage(raw: str) -> dict:
     return dict(h.fs_usage(real), via="lac")
 
 
+def attrs(raw: str) -> dict:
+    """상세 탭: lsattr 속성 (i 변경 불가, a 추가만 …). LAC 계정이 못 열면 helper fs.attrs (읽기 전용)."""
+    path = normalize(raw)
+    real = os.path.realpath(path)
+    h = helper_module()
+    try:
+        return dict(h.read_flags(real), via="lac")
+    except FileNotFoundError:
+        raise PathError("permissions.not_found") from None
+    except PermissionError:
+        pass
+    res = ops.query("fs.attrs", {"path": path})
+    if res and res.get("data"):
+        return dict(res["data"], via="root")
+    return {"flags": None, "supported": None, "via": None}
+
+
 # ---------------------------------------------------------------- 생성·이름 바꾸기·삭제·복사·이동 (helper, 감사 기록)
 def mkdir(parent: str, name: str) -> dict:
     return ops.perform("fs.mkdir", {"parent": normalize(parent), "name": name}, target=os.path.join(parent, str(name)))
