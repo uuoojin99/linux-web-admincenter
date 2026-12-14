@@ -28,7 +28,7 @@ import sys
 import time
 from datetime import date, datetime
 
-MAX_ENVELOPE = 256 * 1024
+MAX_ENVELOPE = 8 * 1024 * 1024   # 파일 편집(1 MiB) 요청이 들어가도록
 RID_RE = re.compile(r"^[0-9a-f]{16}$")
 NAME_RE = re.compile(r"^[a-z_]{1,32}\.[a-z_]{1,32}$")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")

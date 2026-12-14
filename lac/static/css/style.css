@@ -543,3 +543,17 @@ ol.steps pre { white-space: pre-wrap; word-break: break-all; margin: .35rem 0; }
 @media (max-width: 480px) {   /* 좁은 휴대폰: 이름이 잘리지 않게 수정 시각 열은 빼고, 상세 탭에서 본다 */
   .fx-list-wrap th:nth-child(3), .fx-list-wrap td:nth-child(3) { display: none; }
 }
+
+/* ---- 파일 내용 편집 (F3) ---- */
+.fx-content-bar { display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; margin-bottom: .5rem; }
+.fx-content-bar p { margin: 0; }
+.fx-editor { display: block; width: 100%; min-height: 50vh; resize: vertical; font-family: ui-monospace, monospace;
+             background: var(--bg); color: var(--fg); border-radius: 6px; overflow: auto; }
+.fx-editor:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.diff { font-family: ui-monospace, monospace; font-size: .8rem; max-height: 50vh; overflow: auto;
+        border: 1px solid var(--border); border-radius: 6px; white-space: pre; }
+.diff > div { padding: 0 .5rem; }
+.diff-no { display: inline-block; min-width: 3.5em; color: var(--muted); user-select: none; }
+.diff-add { background: color-mix(in srgb, var(--primary, #2e7d32) 16%, transparent); }
+.diff-del { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+.diff-gap { color: var(--muted); text-align: center; }

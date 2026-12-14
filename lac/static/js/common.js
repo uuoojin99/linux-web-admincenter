@@ -405,9 +405,9 @@ window.LAC = (() => {
   }
 
   function form({ title, intro = null, fields, submit = t("common.save"), danger = false, validate = null, live = null,
-                  server = true }) {
+                  server = true, wide = false }) {
     return new Promise((resolve) => {
-      const dlg = el("dialog", { class: "form-dialog" });
+      const dlg = el("dialog", { class: wide ? "form-dialog wide" : "form-dialog" });
       const errBox = el("p", { class: "error hidden", role: "alert" });
       const inputs = {};
       const rows = fields.map((f) => {

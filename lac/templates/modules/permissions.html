@@ -46,8 +46,13 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="detail">{{ t('files.tab.detail') }}</button>
     </div>
     <div class="fx-panel" data-panel="content">
-      <p class="muted small" id="content-note"></p>
+      <div class="fx-content-bar">
+        <p class="muted small" id="content-note"></p>
+        <div class="fx-actions" id="content-actions"></div>
+      </div>
       <pre class="fx-content hidden" id="content-text"></pre>
+      <textarea class="fx-content fx-editor hidden" id="content-edit" spellcheck="false" autocomplete="off"
+                autocapitalize="off" wrap="off" aria-label="{{ t('files.editor') }}"></textarea>
     </div>
     <div class="fx-panel hidden" data-panel="perm">
       <div id="info"></div>

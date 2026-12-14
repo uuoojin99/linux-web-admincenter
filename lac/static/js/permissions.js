@@ -1,7 +1,7 @@
 "use strict";
 // 파일 및 권한: 왼쪽 탐색기(현재 폴더 목록) + 오른쪽 선택 항목(내용·권한·ACL·상세)
 (() => {
-  const { t, el, send, getJSON, showError, actionButton, act, form, confirmSimple, confirmTyped, fmt, fmtTime } = window.LAC;
+  const { t, el, send, getJSON, showError, actionButton, act, form, confirmSimple, confirmTyped, fmt, fmtTime, toast } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const LS_HIDDEN = "lac.files.hidden", LS_SORT = "lac.files.sort", LS_TAB = "lac.files.tab";
   let DIR = null;          // 현재 폴더 (inspect 결과, children 포함)
@@ -9,6 +9,8 @@
   let TAB = localStorage.getItem(LS_TAB) || "content";
   let USERS = [], GROUPS = [];
   let contentSeq = 0;
+  let CONTENT = null;      // 내용 탭에 보이는 파일 {path, text, sha256, crlf, editable}
+  let EDITING = false;
 
   const policyMsg = (code) => code ? t(`perm.policy.${code}`) : null;
   const isDir = (e) => e.type === "dir" || (e.type === "link" && e.target_type === "dir");
@@ -67,7 +69,7 @@
     localStorage.setItem(LS_TAB, name);
     document.querySelectorAll(".fx-detail .tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
     document.querySelectorAll(".fx-panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== name));
-    if (name === "content" && SEL) loadContent(SEL);
+    if (name === "content" && SEL && !EDITING) loadContent(SEL);
   }
 
   function renderHead(d) {
@@ -216,6 +218,9 @@
   async function loadContent(d) {
     const note = $("#content-note"), pre = $("#content-text");
     const seq = ++contentSeq;
+    endEdit();
+    CONTENT = null;
+    $("#content-actions").replaceChildren();
     pre.classList.add("hidden"); pre.textContent = "";
     if (isDir(d)) {
       note.textContent = t("files.content_dir");
@@ -243,12 +248,161 @@
       .filter(Boolean).join(" · ");
     pre.textContent = c.text;
     pre.classList.remove("hidden");
+    const crlf = c.text.includes("\r\n");
+    const mixed = crlf ? /\r(?!\n)|(?<!\r)\n/.test(c.text) : c.text.includes("\r");
+    CONTENT = { path: c.path, text: c.text, sha256: c.sha256, crlf, mixed };
+    renderContentActions(d);
+  }
+
+  // ------------------------------------------------------------ 내용 편집 (F3)
+  function renderContentActions(d) {
+    const box = $("#content-actions");
+    if (!CONTENT) { box.replaceChildren(); return; }
+    if (EDITING) {
+      box.replaceChildren(actionButton(t("files.save"), saveEdit, { }), actionButton(t("common.cancel"), cancelEdit, { needsPriv: false }));
+      box.firstChild.classList.add("primary");
+      return;
+    }
+    const blocked = d.policy.change;
+    const edit = actionButton(t("files.edit"), startEdit, { title: blocked ? policyMsg(blocked) : (CONTENT.mixed ? t("files.mixed_eol") : "") });
+    if (blocked || CONTENT.mixed) edit.disabled = true;
+    box.replaceChildren(edit, actionButton(t("files.history"), () => showHistory(d)));
+  }
+
+  function startEdit() {
+    if (!CONTENT) return;
+    const ta = $("#content-edit");
+    ta.value = CONTENT.crlf ? CONTENT.text.replace(/\r\n/g, "\n") : CONTENT.text;
+    EDITING = true;
+    $("#content-text").classList.add("hidden");
+    ta.classList.remove("hidden");
+    ta.focus();
+    ta.setSelectionRange(0, 0);
+    renderContentActions(SEL);
+  }
+
+  function endEdit() {
+    EDITING = false;
+    $("#content-edit").classList.add("hidden");
+    $("#content-edit").value = "";
+    if (CONTENT) $("#content-text").classList.remove("hidden");
+  }
+
+  const editedText = () => {
+    const v = $("#content-edit").value;
+    return CONTENT && CONTENT.crlf ? v.replace(/\n/g, "\r\n") : v;
+  };
+  const dirty = () => EDITING && CONTENT && editedText() !== CONTENT.text;
+
+  async function cancelEdit() {
+    if (dirty() && !(await confirmSimple(t("files.discard_title"), t("files.discard_body"), t("files.discard"), true))) return;
+    endEdit();
+    renderContentActions(SEL);
+  }
+
+  // 편집 중이고 저장하지 않은 내용이 있으면 다른 곳으로 가기 전에 묻는다
+  async function leaveOk() {
+    if (!dirty()) return true;
+    const ok = await confirmSimple(t("files.discard_title"), t("files.discard_body"), t("files.discard"), true);
+    if (ok) endEdit();
+    return ok;
+  }
+  window.addEventListener("beforeunload", (e) => { if (dirty()) { e.preventDefault(); e.returnValue = ""; } });
+
+  // 줄 단위 비교 (앞뒤 같은 줄을 뺀 가운데만 LCS). 너무 크면 null
+  function lineDiff(a, b) {
+    const A = a.split("\n"), B = b.split("\n");
+    let pre = 0;
+    while (pre < A.length && pre < B.length && A[pre] === B[pre]) pre++;
+    let suf = 0;
+    while (suf < A.length - pre && suf < B.length - pre && A[A.length - 1 - suf] === B[B.length - 1 - suf]) suf++;
+    const a2 = A.slice(pre, A.length - suf), b2 = B.slice(pre, B.length - suf);
+    const n = a2.length, m = b2.length;
+    if (n * m > 4000000) return null;
+    const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a2[i] === b2[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const ops = A.slice(0, pre).map((x, i) => [" ", x, i + 1]);
+    let i = 0, j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && a2[i] === b2[j]) { ops.push([" ", a2[i], pre + j + 1]); i++; j++; }
+      else if (i < n && (j >= m || L[i + 1][j] >= L[i][j + 1])) { ops.push(["-", a2[i], null]); i++; }   // 지운 줄 먼저
+      else { ops.push(["+", b2[j], pre + j + 1]); j++; }
+    }
+    B.slice(B.length - suf).forEach((x, k) => ops.push([" ", x, B.length - suf + k + 1]));
+    return ops;
+  }
+
+  function diffView(before, after) {
+    const ops = lineDiff(before, after);
+    if (!ops) return el("p", { class: "muted small" }, t("files.diff_too_big"));
+    const added = ops.filter((o) => o[0] === "+").length, removed = ops.filter((o) => o[0] === "-").length;
+    const keep = new Set();
+    ops.forEach((o, k) => { if (o[0] !== " ") for (let x = Math.max(0, k - 2); x <= Math.min(ops.length - 1, k + 2); x++) keep.add(x); });
+    const lines = [];
+    let gap = false, shown = 0;
+    ops.forEach((o, k) => {
+      if (!keep.has(k)) { gap = true; return; }
+      if (gap && lines.length) lines.push(el("div", { class: "diff-gap" }, "⋯"));
+      gap = false;
+      if (shown++ >= 400) return;
+      lines.push(el("div", { class: o[0] === "+" ? "diff-add" : o[0] === "-" ? "diff-del" : "diff-ctx" },
+        el("span", { class: "diff-no" }, o[2] != null ? String(o[2]) : ""), `${o[0]} ${o[1]}`));
+    });
+    if (shown > 400) lines.push(el("div", { class: "diff-gap" }, t("files.diff_more", { n: shown - 400 })));
+    return el("div", {}, el("p", { class: "small" }, t("files.diff_summary", { added, removed })), el("div", { class: "diff" }, lines));
+  }
+
+  async function saveEdit() {
+    if (!CONTENT) return;
+    const after = editedText();
+    if (after === CONTENT.text) { toast(t("files.no_change"), "ok"); return; }
+    if (new TextEncoder().encode(after).length > 1024 * 1024) { toast(t("files.too_large_edit"), "fail"); return; }
+    const intro = el("div", {}, el("p", { class: "muted" }, t("files.save_intro", { path: CONTENT.path })), diffView(CONTENT.text, after));
+    const v = await form({ title: t("files.save_title", { name: SEL.name }), intro, fields: [], submit: t("common.save"), wide: true });
+    if (!v) return;
+    let r;
+    try {
+      r = await send("/api/permissions/write", "POST", { path: CONTENT.path, content: after, expected: CONTENT.sha256 });
+    } catch (err) {
+      toast(t("common.failed"), "fail", err.code === "helper.conflict" ? t("files.conflict") : err.message);
+      return;   // 편집 내용은 그대로 둔다
+    }
+    toast(t("common.done"), "ok", (r.commands || []).map((c) => "# " + c).join("\n") + (r.history ? "\n" + t("files.saved_history") : ""));
+    endEdit();
+    await select(SEL.path, false);
+  }
+
+  async function showHistory(d) {
+    const h = await getJSON("/api/permissions/history?path=" + encodeURIComponent(d.path));
+    const rows = h.versions.map((x) => {
+      const b = actionButton(t("files.restore"), async () => {
+        if (!CONTENT) return;
+        dlg.close();
+        if (!(await confirmSimple(t("files.restore_title"), t("files.restore_body", { path: d.path, time: fmtTime(x.time) }), t("files.restore"), true))) return;
+        await act(send("/api/permissions/restore", "POST", { path: d.path, version: x.version, expected: CONTENT.sha256 }),
+          () => select(d.path, false));
+      });
+      return el("tr", {}, el("td", { class: "nowrap" }, fmtTime(x.time)), el("td", { class: "num" }, fmt.bytes(x.size || 0)),
+        el("td", {}, x.user || ""), el("td", { class: "mono small" }, (x.sha256 || "").slice(0, 12)), el("td", {}, b));
+    });
+    const body = rows.length
+      ? el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, t("files.history_time")),
+          el("th", { class: "num" }, t("permissions.col.size")), el("th", {}, t("files.history_user")), el("th", {}, "sha256"), el("th", {}))),
+          el("tbody", {}, rows)))
+      : el("p", { class: "muted" }, t("files.history_none"));
+    const close = el("button", { type: "button", class: "btn" }, t("common.close"));
+    const dlg = el("dialog", { class: "form-dialog wide" }, el("h2", {}, t("files.history_title", { name: d.name })),
+      el("p", { class: "muted small" }, t("files.history_note", { n: h.keep || 5 })), body, el("div", { class: "dialog-actions" }, close));
+    close.addEventListener("click", () => dlg.close());
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
   }
 
   function show(d) {
     SEL = d;
     renderHead(d); renderPerm(d); renderAcl(d); renderDetail(d);
-    if (TAB === "content") loadContent(d);
+    if (TAB === "content" || EDITING) loadContent(d);
     document.querySelectorAll("#fx-list tr.picker-row").forEach((tr) => {
       const on = tr.dataset.path === d.path;
       tr.classList.toggle("picked", on); tr.setAttribute("aria-selected", String(on));
@@ -263,6 +417,7 @@
   }
 
   async function go(path, selPath = null) {
+    if (!(await leaveOk())) return;
     let d = await inspect(path);
     if (!isDir(d) || d.type === "link") {   // 파일(또는 폴더 링크)을 입력함 → 그 상위 폴더를 열고 항목을 고른다
       if (d.type === "link" && isDir(d)) d = await inspect(d.real);
@@ -277,6 +432,7 @@
   }
 
   async function select(path, reveal = true) {
+    if (!(await leaveOk())) return;
     const d = await inspect(path);
     show(d);
     if (reveal) revealDetail();

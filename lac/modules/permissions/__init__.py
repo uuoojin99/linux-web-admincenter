@@ -1,4 +1,6 @@
 """파일 및 권한 모듈 - 파일·폴더 탐색, 내용 보기, 권한·소유자·ACL 조회, chmod / chown / chgrp / setfacl."""
+import re
+
 from flask import Blueprint, jsonify, render_template, request
 
 from lac.core.collect import collect
@@ -7,6 +9,7 @@ from lac.core import ops
 from . import service
 
 bp = Blueprint("permissions", __name__)
+MAX_EDIT = 1024 * 1024   # helper CONTENT_MAX 와 같음
 
 
 @bp.get("/permissions")
@@ -149,3 +152,51 @@ def api_transfer():
         return err
     fn = service.move if request.path.endswith("/move") else service.copy
     return _done(fn(path, dest, name))
+
+
+# ---------------------------------------------------------------- 내용 편집·이전 버전 (F3)
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+@bp.post("/api/permissions/write")
+def api_write():
+    d = ops.json_body()
+    path, err = _path(d)
+    if err:
+        return err
+    content, expected = d.get("content"), d.get("expected")
+    if not isinstance(content, str):
+        return ops.bad("files.invalid_content")
+    if len(content.encode("utf-8", "surrogatepass")) > MAX_EDIT:
+        return ops.bad("files.too_large_edit")
+    if not isinstance(expected, str) or not SHA256_RE.match(expected):
+        return ops.bad("files.reload_needed")
+    return _done_edit(service.write(path, content, expected))
+
+
+@bp.get("/api/permissions/history")
+def api_history():
+    try:
+        return jsonify(collect("permissions.history", raw=request.args.get("path", "")))
+    except service.PathError as exc:
+        return ops.bad(str(exc))
+
+
+@bp.post("/api/permissions/restore")
+def api_restore():
+    d = ops.json_body()
+    path, err = _path(d)
+    if err:
+        return err
+    version, expected = d.get("version"), d.get("expected")
+    if not isinstance(version, str) or not version.isdigit() or len(version) > 24:
+        return ops.bad("files.invalid_version")
+    if not isinstance(expected, str) or not SHA256_RE.match(expected):
+        return ops.bad("files.reload_needed")
+    return _done_edit(service.restore(path, version, expected))
+
+
+def _done_edit(res):
+    data = res.get("data") or {}
+    return ops.done(res, account=data.get("account"), path=data.get("path"), sha256=data.get("after"),
+                    history=data.get("history"))

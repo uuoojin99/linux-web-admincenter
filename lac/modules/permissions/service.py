@@ -7,6 +7,7 @@ helper 의 읽기 전용 fs.list 로 목록·속성만 조회한다 (ACL 은 LAC
 """
 from __future__ import annotations
 
+import hashlib
 import os
 
 from lac.core import fs, ops, runner
@@ -205,6 +206,28 @@ def move(path: str, dest: str, name: str | None) -> dict:
     if name:
         params["name"] = name
     return ops.perform("fs.move", params, target=path)
+
+
+# ---------------------------------------------------------------- 내용 편집 (F3)
+def write(path: str, content: str, expected: str) -> dict:
+    from lac.core import context
+    params = {"path": normalize(path), "content": content, "expected": expected, "who": context.user()}
+    after = hashlib.sha256(content.encode("utf-8", "surrogatepass")).hexdigest()
+    return ops.perform("fs.write", params, target=path, timeout=60,
+                       audit_params={"path": path, "before": expected, "after": after,
+                                     "size": len(content.encode("utf-8", "surrogatepass"))})
+
+
+def history(raw: str) -> dict:
+    path = normalize(raw)
+    res = ops.query("fs.history", {"path": path})
+    return (res or {}).get("data") or {"path": os.path.realpath(path), "versions": [], "keep": 0}
+
+
+def restore(path: str, version: str, expected: str) -> dict:
+    from lac.core import context
+    return ops.perform("fs.restore", {"path": normalize(path), "version": version, "expected": expected,
+                                      "who": context.user()}, target=path, timeout=60)
 
 
 def chmod(path: str, mode: str, recursive: bool) -> dict:

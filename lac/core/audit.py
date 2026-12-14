@@ -44,7 +44,7 @@ MODULE_OF = {
     "auth": "auth", "user": "users", "group": "groups", "perm": "permissions", "net": "network",
     "ufw": "firewall", "proc": "processes", "svc": "services", "pkg": "packages", "cron": "scheduler",
     "disk": "storage", "crypt": "encryption", "compress": "compression", "backup": "backup",
-    "integrity": "integrity", "audit": "audit", "jobs": "audit",
+    "integrity": "integrity", "audit": "audit", "jobs": "audit", "fs": "permissions",
 }
 
 

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_app import ROOT, Base
+from test_app import ADMIN, ROOT, Base
 
 from lac.core import audit, privilege
 
@@ -425,3 +425,187 @@ class FsChangeApiTest(Base):
         html = self.c.get("/permissions").get_data(as_text=True)
         self.assertIn('id="fx-new"', html)
         self.assertIn('id="sel-actions"', html)
+
+
+# ====================================================================== F3: 내용 편집·이전 버전
+import hashlib  # noqa: E402
+
+
+def sha(b):
+    return hashlib.sha256(b if isinstance(b, bytes) else b.encode()).hexdigest()
+
+
+def run_steps(steps):
+    """계획 실행 (stdin·종료 코드 → 오류 코드까지 helper 와 같게). runuser 는 나 자신이면 떼고 실행."""
+    data = None
+    for s in steps:
+        if s.func:
+            data = s.func()
+            continue
+        argv = s.argv
+        if argv[0] == H.RUNUSER:
+            assert argv[1:4] == ["-u", ME, "--"], argv
+            argv = argv[4:]
+        cp = subprocess.run(argv, input=s.stdin, capture_output=True, text=True)
+        if cp.returncode:
+            raise H.HelperError(s.errors.get(cp.returncode, "helper.failed"), cp.stderr[-300:])
+    return data
+
+
+class HelperFsWriteTest(unittest.TestCase):
+    def setUp(self):
+        self.d = os.path.realpath(tempfile.mkdtemp(prefix="lac-f3-"))
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.f = os.path.join(self.d, "app.conf")
+        Path(self.f).write_text("a=1\nb=2\n")
+        os.chmod(self.f, 0o640)
+
+    def write(self, content, expected=None, path=None):
+        return run_steps(H.plan("fs.write", {"path": path or self.f, "content": content,
+                                             "expected": expected or sha(Path(path or self.f).read_bytes())}))
+
+    def test_write_keeps_mode_and_inode_changes(self):
+        ino = os.stat(self.f).st_ino
+        data = self.write("a=1\nb=3\n한글=값\n")
+        self.assertEqual(Path(self.f).read_text(), "a=1\nb=3\n한글=값\n")
+        self.assertEqual(os.stat(self.f).st_mode & 0o777, 0o640)
+        self.assertNotEqual(os.stat(self.f).st_ino, ino)                 # 바꿔치기 (임시 파일 → rename)
+        self.assertEqual(data["after"], sha("a=1\nb=3\n한글=값\n"))
+        self.assertEqual([n for n in os.listdir(self.d) if n != "app.conf"], [])   # 임시 파일이 남지 않음
+
+    def test_conflict(self):
+        with self.assertRaises(H.HelperError) as cm:
+            self.write("x\n", expected=sha("old content"))
+        self.assertEqual(cm.exception.code, "helper.conflict")
+        self.assertEqual(Path(self.f).read_text(), "a=1\nb=2\n")
+        self.assertEqual(sorted(os.listdir(self.d)), ["app.conf"])
+
+    def test_hardlink_and_link_and_secret(self):
+        os.link(self.f, os.path.join(self.d, "hard"))
+        with self.assertRaises(H.HelperError) as cm:
+            self.write("x\n")
+        self.assertEqual(cm.exception.code, "helper.hardlink")
+        os.unlink(os.path.join(self.d, "hard"))
+        key = os.path.join(self.d, "server.key")
+        Path(key).write_text("K")
+        for target in (key, "/etc/shadow", "/usr/bin/ls"):
+            with self.assertRaises(H.HelperError) as cm:
+                H.plan("fs.write", {"path": target, "content": "x", "expected": "0" * 64})
+            self.assertEqual(cm.exception.code, "helper.path_denied", target)
+
+    def test_symlink_edits_target(self):
+        os.symlink(self.f, os.path.join(self.d, "ln"))
+        self.write("via link\n", path=os.path.join(self.d, "ln"))
+        self.assertTrue(os.path.islink(os.path.join(self.d, "ln")))
+        self.assertEqual(Path(self.f).read_text(), "via link\n")
+
+    def test_input_validation(self):
+        for params in ({"path": self.f, "content": 5, "expected": "0" * 64},
+                       {"path": self.f, "content": "x", "expected": "nothex"},
+                       {"path": self.f, "content": "x" * (H.CONTENT_MAX + 1), "expected": "0" * 64},
+                       {"path": self.f, "content": "\ud800", "expected": "0" * 64},
+                       {"path": self.d, "content": "x", "expected": "0" * 64}):
+            with self.assertRaises(H.HelperError):
+                H.plan("fs.write", params)
+
+    def test_owner_mismatch_for_user_account(self):
+        """일반 사용자 계정으로 쓸 때 다른 사람 소유 파일이면 거부 (종료 코드 6)."""
+        steps = H.plan("fs.write", {"path": self.f, "content": "x\n", "expected": sha(Path(self.f).read_bytes())})
+        w = [s for s in steps if not s.func][0]
+        req = json.loads(w.stdin)
+        if req["owner_uid"] is None:
+            self.skipTest("root 로 실행 중")
+        req["owner_uid"] = req["owner_uid"] + 1
+        argv = w.argv[4:] if w.argv[0] == H.RUNUSER else w.argv
+        self.assertEqual(subprocess.run(argv, input=json.dumps(req), capture_output=True, text=True).returncode, 6)
+        self.assertEqual(H.FS_WRITE_EXIT[6], "helper.owner_mismatch")
+
+    def test_content_not_in_shown_command(self):
+        steps = H.plan("fs.write", {"path": self.f, "content": "SECRET-TEXT", "expected": sha(Path(self.f).read_bytes())})
+        self.assertNotIn("SECRET-TEXT", repr([s.show for s in steps]))
+
+    def test_history_save_list_prune_restore(self):
+        hist = os.path.join(self.d, "hist", "lac-file-history")
+        os.makedirs(os.path.dirname(hist))
+        with mock.patch.object(H, "FS_HISTORY_DIR", hist), \
+                mock.patch.object(H, "_history_safe"):   # root 소유 검사는 test_history_dir_must_be_private 에서
+            for i in range(7):
+                cur = Path(self.f).read_bytes()
+                H._history_save(self.f, sha(cur), "admin")
+                Path(self.f).write_text(f"v{i}\n")
+            vers = H.fs_history(self.f)
+            self.assertEqual(len(vers), H.FS_HISTORY_KEEP)                       # 최근 5개만
+            self.assertEqual(vers[0]["user"], "admin")
+            self.assertTrue(all(oct(os.stat(os.path.join(H._history_dir(self.f), n)).st_mode & 0o777) == "0o600"
+                                for n in os.listdir(H._history_dir(self.f))))
+            newest = vers[0]
+            with open(os.path.join(H._history_dir(self.f), newest["version"] + ".bak"), "rb") as fh:
+                self.assertEqual(fh.read(), b"v5\n")
+            H._history_save(self.f, sha("not current"), "x")                     # 지금 내용과 다르면 보관 안 함
+            self.assertEqual(H.fs_history(self.f)[0]["version"], newest["version"])
+            steps = H.plan("fs.restore", {"path": self.f, "version": newest["version"], "expected": sha(Path(self.f).read_bytes())})
+            run_steps([s for s in steps if s.show[:1] != ["history"]])
+            self.assertEqual(Path(self.f).read_text(), "v5\n")
+            with self.assertRaises(H.HelperError):
+                H.plan("fs.restore", {"path": self.f, "version": "123", "expected": "0" * 64})
+
+    def test_history_dir_must_be_private(self):
+        d = os.path.join(self.d, "h")
+        os.mkdir(d, 0o755)
+        with self.assertRaises(H.HelperError):
+            H._history_safe(d, private=True, owner=os.getuid())
+        os.chmod(d, 0o700)
+        H._history_safe(d, private=True, owner=os.getuid())
+        os.symlink(d, os.path.join(self.d, "hl"))
+        with self.assertRaises(H.HelperError):
+            H._history_safe(os.path.join(self.d, "hl"), private=True, owner=os.getuid())
+
+    def test_registered_and_limits(self):
+        for a in ("fs.write", "fs.history", "fs.restore"):
+            self.assertIn(a, H.ACTIONS)
+            self.assertIn(a, privilege.PRIVILEGED_ACTIONS)
+        self.assertGreaterEqual(H.MAX_INPUT, 6 * H.CONTENT_MAX)
+        from lac import remote
+        self.assertGreaterEqual(remote.MAX_ENVELOPE, 6 * H.CONTENT_MAX)
+
+
+class FsWriteApiTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.login()
+        from test_app import csrf_of
+        self.h = {"X-CSRF-Token": csrf_of(self.c.get("/permissions").get_data(as_text=True))}
+
+    def test_validation(self):
+        with mock.patch.object(privilege, "run_privileged") as rp:
+            for body, code in (({"path": "/tmp/x", "content": 5, "expected": "0" * 64}, "files.invalid_content"),
+                               ({"path": "/tmp/x", "content": "x", "expected": "bad"}, "files.reload_needed"),
+                               ({"path": "/tmp/x", "content": "x" * (1024 * 1024 + 1), "expected": "0" * 64}, "files.too_large_edit")):
+                r = self.c.post("/api/permissions/write", json=body, headers=self.h)
+                self.assertEqual((r.status_code, r.get_json()["code"]), (400, code))
+            r = self.c.post("/api/permissions/restore", json={"path": "/tmp/x", "version": "../x", "expected": "0" * 64}, headers=self.h)
+            self.assertEqual(r.get_json()["code"], "files.invalid_version")
+            rp.assert_not_called()
+
+    def test_content_not_audited(self):
+        res = {"data": {"account": "root", "path": "/srv/a.conf", "after": sha("NEW-SECRET"), "history": True},
+               "commands": [["write", "/srv/a.conf"]]}
+        with mock.patch.object(privilege, "run_privileged", return_value=res) as rp, \
+                mock.patch.object(audit, "record") as rec:
+            r = self.c.post("/api/permissions/write", json={"path": "/srv/a.conf", "content": "NEW-SECRET", "expected": "a" * 64},
+                            headers=self.h)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual((r.get_json()["sha256"], r.get_json()["history"]), (sha("NEW-SECRET"), True))
+        sent = rp.call_args.args[1]
+        self.assertEqual((sent["content"], sent["expected"], sent["who"]), ("NEW-SECRET", "a" * 64, ADMIN))
+        logged = rec.call_args.kwargs["params"]
+        self.assertNotIn("NEW-SECRET", json.dumps(logged))
+        self.assertEqual((logged["before"], logged["after"], logged["size"]), ("a" * 64, sha("NEW-SECRET"), 10))
+
+    def test_audit_module_of_fs(self):
+        self.assertEqual(audit.MODULE_OF["fs"], "permissions")
+
+    def test_history_api_without_helper(self):
+        with mock.patch("lac.core.ops.query", return_value=None):
+            d = self.c.get("/api/permissions/history?path=/srv/a.conf").get_json()
+        self.assertEqual(d["versions"], [])

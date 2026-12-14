@@ -50,6 +50,8 @@ PRIVILEGED_ACTIONS: dict[str, str] = {
     "fs.usage": "폴더 용량·항목 수 (root 읽기 전용)",
     "fs.mkdir": "폴더 만들기", "fs.create": "빈 파일 만들기", "fs.rename": "이름 바꾸기",
     "fs.delete": "파일·폴더 삭제 (휴지통 없음)", "fs.copy": "복사", "fs.move": "이동",
+    "fs.write": "파일 내용 저장 (UTF-8 1 MiB, 바꿔치기, root 로 쓰면 이전 내용 보관)",
+    "fs.history": "보관한 이전 버전 목록 (읽기 전용)", "fs.restore": "이전 버전으로 되돌리기",
     "userjob.start": "압축·해제·GPG 를 대상 경로의 주인 계정(일반 사용자)으로 실행 (systemd 작업, 소유자가 모두 같아야 함)",
     "userjob.list": "압축 파일 내용 목록을 주인 계정(일반 사용자)으로 조회 (읽기 전용)",
     "crypt.status": "LUKS 볼륨 정보 조회 (luksDump)", "crypt.open": "LUKS 볼륨 열기", "crypt.close": "LUKS 볼륨 닫기",

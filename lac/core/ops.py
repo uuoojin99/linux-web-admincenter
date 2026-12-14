@@ -23,8 +23,11 @@ def t(key: str, **kw):
 
 
 def perform(action: str, params: dict, *, target: str | None = None, interface: str | None = None,
-            user: str | None = None, source: str | None = None, timeout: int = 90) -> dict:
+            user: str | None = None, source: str | None = None, timeout: int = 90,
+            audit_params: dict | None = None) -> dict:
+    """audit_params: 감사 기록에 남길 값 (기본은 params). 파일 내용처럼 남기면 안 되는 값이 있을 때."""
     user, source = user or context.user(), source or context.source()
+    logged = params if audit_params is None else audit_params
     interface = interface or context.interface()
     tgt = context.target()
     rid = lambda: getattr(tgt, "last_rid", None)   # noqa: E731 - 노드 호출의 요청 ID (노드 저널 lac-remote 와 짝)
@@ -32,17 +35,17 @@ def perform(action: str, params: dict, *, target: str | None = None, interface: 
         res = tgt.helper(action, params, timeout=timeout)
     except TargetError as exc:
         audit.record(action, "failure", user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
-                     target=target, params=params, message=f"{exc.code}: {exc.detail}"[:500])
+                     target=target, params=logged, message=f"{exc.code}: {exc.detail}"[:500])
         raise
     except privilege.PrivilegeError as exc:
         result = "denied" if exc.code in ("priv.unavailable", "priv.unknown_action", "helper.bad_secret",
                                           "helper.protected", "helper.path_denied",
                                           "helper.recursive_denied", "helper.mode_denied") else "failure"
         audit.record(action, result, user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
-                     target=target, params=params, message=f"{exc.code}: {exc.detail}"[:500])
+                     target=target, params=logged, message=f"{exc.code}: {exc.detail}"[:500])
         raise
     audit.record(action, "success", user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
-                 target=target, params=params,
+                 target=target, params=logged,
                  command=[" ".join(c) for c in res.get("commands", [])])
     return res
 
