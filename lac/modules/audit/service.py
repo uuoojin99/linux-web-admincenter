@@ -11,7 +11,7 @@ from datetime import datetime
 from lac.core import audit, jobs
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-FILTER_KEYS = ("user", "module", "action", "result", "interface", "host", "q")
+FILTER_KEYS = ("user", "module", "action", "result", "interface", "host", "channel", "q")
 SYSTEMD_TS = re.compile(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
 
 

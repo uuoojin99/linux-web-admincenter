@@ -27,7 +27,7 @@
       if (F.since.value) p.set("since", F.since.value);
       if (F.until.value) p.set("until", F.until.value);
     } else if (days) p.set("days", days);
-    for (const k of ["user", "module", "action", "result", "interface", "host", "q"]) {
+    for (const k of ["user", "module", "action", "result", "interface", "host", "channel", "q"]) {
       const v = F[k].value.trim();
       if (v) p.set(k, v);
     }
@@ -35,7 +35,7 @@
   }
   F.days.addEventListener("change", () => document.querySelectorAll(".custom-date").forEach((x) => x.classList.toggle("hidden", F.days.value !== "custom")));
   F.addEventListener("submit", (e) => { e.preventDefault(); page = 1; load().catch(showError); });
-  ["user", "module", "action", "result", "interface", "host"].forEach((k) => F[k].addEventListener("change", () => { page = 1; load().catch(showError); }));
+  ["user", "module", "action", "result", "interface", "host", "channel"].forEach((k) => F[k].addEventListener("change", () => { page = 1; load().catch(showError); }));
   $("#audit-reset").addEventListener("click", () => {
     F.reset(); F.days.value = "7";
     document.querySelectorAll(".custom-date").forEach((x) => x.classList.add("hidden"));
@@ -54,6 +54,7 @@
     fill(F.user, f.users); fill(F.module, f.modules, modName); fill(F.action, f.actions);
     fill(F.interface, f.interfaces, (v) => t(`audit.iface.${v}`));
     fill(F.host, f.hosts || []);
+    fill(F.channel, f.channels || ["local"], (v) => t(`audit.channel.${v}`));
     const size = f.files.reduce((a, x) => a + x.size, 0);
     $("#audit-files").textContent = t("audit.files_note", { files: f.files.map((x) => x.name).join(", ") || "-",
       size: window.LAC.fmt.bytes(size), max: window.LAC.fmt.bytes(f.max_bytes), keep: f.rotate_keep });
@@ -72,7 +73,9 @@
       const tr = el("tr", { class: "clickable", tabindex: "0" },
         el("td", { class: "small nowrap" }, fmtTime(e.epoch)),
         el("td", {}, e.user || "-"),
-        el("td", { class: "small" }, t(`audit.iface.${e.interface || "web"}`), e.source ? el("div", { class: "muted mono" }, e.source) : null),
+        el("td", { class: "small" }, t(`audit.iface.${e.interface || "web"}`),
+          e.channel ? el("span", { class: "chip warn small" }, t(`audit.channel.${e.channel}`)) : null,
+          e.source ? el("div", { class: "muted mono" }, e.source) : null),
         el("td", { class: "small" }, modName(e.module)),
         el("td", { class: "mono small" }, e.action),
         el("td", { class: "mono small" }, e.target || "",
@@ -108,7 +111,7 @@
   function detail(e) {
     const kv = [
       ["audit.col.time", e.ts], ["audit.col.user", e.user || "-"], ["audit.d.os_user", e.os_user],
-      ["audit.col.source", `${t(`audit.iface.${e.interface || "web"}`)}${e.source ? ` · ${e.source}` : ""}`],
+      ["audit.col.source", `${t(`audit.iface.${e.interface || "web"}`)}${e.channel ? ` · ${t(`audit.channel.${e.channel}`)}` : ""}${e.source ? ` · ${e.source}` : ""}${e.ts_user ? ` · ${e.ts_user}` : ""}`],
       ["audit.col.module", modName(e.module)], ["audit.col.action", e.action], ["audit.col.target", e.target || "-"],
       ["audit.d.host", e.host || "local"],
     ];

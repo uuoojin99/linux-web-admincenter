@@ -200,7 +200,7 @@ def _ts(e: dict) -> float:
 
 
 def matches(e: dict, f: dict) -> bool:
-    """f: since/until(epoch 초), user, module, action, result, interface, host, q(대소문자 무시 부분 일치)"""
+    """f: since/until(epoch 초), user, module, action, result, interface, host, channel, q(대소문자 무시 부분 일치)"""
     ts = _ts(e)
     if f.get("since") is not None and ts < f["since"]:
         return False
@@ -217,6 +217,8 @@ def matches(e: dict, f: dict) -> bool:
     if f.get("interface") and e.get("interface") != f["interface"]:
         return False
     if f.get("host") and (e.get("host") or "local") != f["host"]:   # Phase 9 이전 기록은 지금 서버
+        return False
+    if f.get("channel") and (e.get("channel") or "local") != f["channel"]:   # Phase 13: 기록에 없으면 서버 안
         return False
     if f.get("q") and f["q"].lower() not in json.dumps(e, ensure_ascii=False).lower():
         return False
@@ -258,12 +260,13 @@ def facets() -> dict:
             "modules": sorted({module_of(e["action"]) for e in rows}),
             "interfaces": sorted({e.get("interface") or "web" for e in rows}),
             "hosts": sorted({e.get("host") or "local" for e in rows}),
+            "channels": sorted({e.get("channel") or "local" for e in rows}),
             "files": [{"name": p.name, "size": p.stat().st_size} for p in files()],
             "max_bytes": MAX_BYTES, "rotate_keep": ROTATE_KEEP}
 
 
 EXPORT_FIELDS = ("ts", "user", "os_user", "sudo_user", "interface", "source", "action", "target", "result", "message", "command", "params",
-                 "host", "rid")   # host(Phase 9)·rid(Phase 11, 노드 요청 ID) - 기존 열 순서를 바꾸지 않도록 끝에
+                 "host", "rid", "channel", "ts_user")   # host(Phase 9)·rid(Phase 11)·channel·ts_user(Phase 13) - 기존 열 순서를 바꾸지 않도록 끝에
 
 
 def export_csv(rows: list[dict]) -> str:

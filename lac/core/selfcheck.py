@@ -117,23 +117,26 @@ def check(*, port: int | None = None, api: bool = True) -> list[tuple]:
 def _api_sweep() -> list[tuple]:
     """조회 API 를 프로세스 안(test client)에서 부른다. 세션만 채우며 실제 로그인·감사 기록은 하지 않는다."""
     from lac import create_app
-    from lac.core import units
+    from lac.core import sessions, units
     from lac.modules.packages import service as pkg
     app = create_app({"TESTING": True})
     # 읽기 전용: 조회 중에 끝난 작업 결과를 감사 로그에 기록하는 부분을 끈다 (실제 화면이 열릴 때 기록됨)
-    saved = (units.record_once, pkg._record_once)
+    # 로그인 기기 목록(sessions.json)에도 쓰지 않는다: 이 점검의 가짜 세션은 목록 확인을 통과시킨다
+    saved = (units.record_once, pkg._record_once, sessions.valid, sessions.touch)
     units.record_once = lambda *a, **k: None
     pkg._record_once = lambda *a, **k: None
+    sessions.valid = lambda sid, user: user == "selfcheck" and sid == "selfcheck"
+    sessions.touch = lambda *a, **k: None
     try:
         return _sweep(app)
     finally:
-        units.record_once, pkg._record_once = saved
+        units.record_once, pkg._record_once, sessions.valid, sessions.touch = saved
 
 
 def _sweep(app) -> list[tuple]:
     c = app.test_client()
     with c.session_transaction() as sess:
-        sess["user"] = "selfcheck"
+        sess["user"] = sess["sid"] = "selfcheck"
         sess["login_at"] = sess["last_seen"] = time.time()
     out, bad = [], []
     n = 0

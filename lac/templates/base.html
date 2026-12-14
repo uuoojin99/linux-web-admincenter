@@ -42,7 +42,7 @@
       <a class="btn lang-toggle" href="{{ url_for('i18n.set_lang', code=other_lang, next=request.full_path.rstrip('?')) }}"
          title="{{ t('lang.switch_title') }}" lang="{{ other_lang }}">
         <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-globe"></use></svg>
-        {{ t('lang.switch') }}</a>
+        <span class="lang-label">{{ t('lang.switch') }}</span></a>
       <button type="button" class="btn theme-toggle" id="theme-toggle"
               data-dark="{{ t('theme.dark') }}" data-light="{{ t('theme.light') }}"
               data-to-dark="{{ t('theme.to_dark') }}" data-to-light="{{ t('theme.to_light') }}"
@@ -54,7 +54,7 @@
       <details class="menu" id="user-menu">
         <summary class="btn" aria-label="{{ t('menu.label') }}">
           <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-user"></use></svg>
-          <span>{{ current_user }}</span>
+          <span class="user-label">{{ current_user }}</span>
         </summary>
         <div class="menu-panel">
           <div class="menu-section">
@@ -83,6 +83,7 @@
             </select>
             <span class="muted small">{{ t('menu.settings_note') }}</span>
           </div>
+          <div class="menu-section"><a class="btn full" href="{{ url_for('sessions.page') }}">{{ t('sessions.title') }}</a></div>
           <form method="post" action="{{ url_for('auth.logout') }}" class="menu-section">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button class="btn full" type="submit">{{ t('auth.logout') }}</button>

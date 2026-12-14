@@ -239,7 +239,6 @@ class RemoteLoginTest(RemoteBase):
         self.assertEqual((e["action"], e["result"], e["message"], e["channel"]), ("auth.login", "success", "totp", "tailscale"))
         html = c.get("/dashboard").get_data(as_text=True)
         self.assertIn("channel-banner", html)
-        self.assertIn('name="lac-priv" content="0"', html)
 
     def test_local_login_also_needs_otp_and_no_secure_cookie(self):
         r = self.password_step(self.c)
@@ -284,17 +283,73 @@ class RemoteLoginTest(RemoteBase):
 
 
 class RemoteSessionTest(RemoteBase):
-    def test_remote_is_read_only(self):
+    def _remote_logged_in(self):
         c = remote_client(self.app)
         self.full_login(c)
         token = csrf_of(c.get("/dashboard").get_data(as_text=True))
-        r = c.post("/api/users", json={"name": "x"}, headers={"X-CSRF-Token": token})
+        return c, {"X-CSRF-Token": token}
+
+    def test_login_otp_counts_as_stepup_then_expires(self):
+        c, h = self._remote_logged_in()
+        with mock.patch("lac.modules.groups.service.create", return_value={"ok": True, "commands": []}, create=True):
+            r = c.post("/api/hosts/select", json={"name": "local"}, headers=h)
+        self.assertEqual(r.status_code, 200)                              # 서버 고르기는 재입력 없이
+        with c.session_transaction() as s:
+            s["stepup_at"] = time.time() - auth.STEPUP_SECONDS - 1
+        r = c.post("/api/users", json={"name": "x"}, headers=h)
         self.assertEqual(r.status_code, 403)
-        self.assertEqual(r.get_json()["code"], "remote.readonly")
-        r = c.post("/api/hosts/select", json={"name": "local"}, headers={"X-CSRF-Token": token})
-        self.assertEqual(r.status_code, 200)                              # 서버 고르기는 변경이 아님
-        r = c.post("/logout", data={"csrf_token": token})
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.get_json()["code"], "auth.stepup_required")
+
+    def test_stepup_endpoint(self):
+        c, h = self._remote_logged_in()
+        with c.session_transaction() as s:
+            s["stepup_at"] = 0
+        bad = "000000" if totp.code_at(self.secret) != "000000" else "111111"
+        r = c.post("/api/auth/stepup", json={"otp": bad}, headers=h)
+        self.assertEqual((r.status_code, r.get_json()["code"]), (400, "auth.otp_failed"))
+        self.assertEqual(audit.read(1)[0]["action"], "auth.stepup")
+        self._fresh_step()
+        r = c.post("/api/auth/stepup", json={"otp": totp.code_at(self.secret)}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        e = audit.read(1)[0]
+        self.assertEqual((e["action"], e["result"], e["channel"]), ("auth.stepup", "success", "tailscale"))
+        r = c.post("/api/users", json={}, headers=h)                     # 재입력 뒤에는 라우트까지 감 (입력 검증 400)
+        self.assertNotEqual(r.status_code, 403)
+
+    def test_stepup_not_needed_locally(self):
+        self.full_login(self.c)
+        h = {"X-CSRF-Token": csrf_of(self.c.get("/dashboard").get_data(as_text=True))}
+        with self.c.session_transaction() as s:
+            s["stepup_at"] = 0
+        r = self.c.post("/api/users", json={}, headers=h)
+        self.assertNotEqual(r.status_code, 403)
+
+    def test_blocked_actions(self):
+        c, h = self._remote_logged_in()
+        blocked = [("post", "/api/network/eth0/down", {}), ("put", "/api/network/eth0/config", {"confirm": "eth0"}),
+                   ("post", "/api/firewall/disable", {"confirm": "ufw"}), ("post", "/api/packages/jobs", {"op": "upgrade"}),
+                   ("post", "/api/packages/jobs", {"op": "upgrade", "packages": []})]
+        for method, path, body in blocked:
+            r = getattr(c._c, method)(path, json=body, headers=h, environ_overrides=c.overrides)
+            self.assertEqual((r.status_code, r.get_json()["code"]), (403, "remote.blocked"), path)
+        self.assertEqual(audit.read(1)[0]["action"], "remote.blocked")
+        allowed = [("post", "/api/network/eth0/up", {}), ("post", "/api/firewall/enable", {}),
+                   ("post", "/api/packages/jobs", {"op": "upgrade", "packages": ["sl"]})]
+        for method, path, body in allowed:
+            r = getattr(c._c, method)(path, json=body, headers=h, environ_overrides=c.overrides)
+            self.assertNotIn((r.get_json() or {}).get("code"), ("remote.blocked", "auth.stepup_required"), path)
+
+    def test_blocked_only_remote(self):
+        self.full_login(self.c)
+        h = {"X-CSRF-Token": csrf_of(self.c.get("/dashboard").get_data(as_text=True))}
+        r = self.c.post("/api/firewall/disable", json={}, headers=h)    # 서버 안: 확인 입력 검증까지 감
+        self.assertEqual(r.get_json()["code"], "common.confirm_mismatch")
+
+    def test_remote_buttons_enabled_with_banner(self):
+        c, _ = self._remote_logged_in()
+        html = c.get("/dashboard").get_data(as_text=True)
+        self.assertIn("channel-banner", html)
+        self.assertIn(auth.t("remote.banner_note"), html)
 
     def test_remote_readonly_check_runs_after_csrf(self):
         c = remote_client(self.app)
@@ -327,6 +382,86 @@ class RemoteSessionTest(RemoteBase):
         with self.c.session_transaction() as s:
             s["last_seen"] = time.time() - auth.REMOTE_IDLE_TIMEOUT - 1   # 10분 넘었지만 30분 안
         self.assertEqual(self.c.get("/dashboard").status_code, 200)
+
+
+class SessionRegistryTest(RemoteBase):
+    def _sid(self, c):
+        with c.session_transaction() as s:
+            return s.get("sid")
+
+    def test_login_registers_and_logout_removes(self):
+        from lac.core import sessions
+        c = remote_client(self.app)
+        self.full_login(c)
+        sid = self._sid(c)
+        rows = {r["id"]: r for r in sessions.listing(sid)}
+        me = rows[sid[:8]]
+        self.assertEqual((me["user"], me["channel"], me["ip"], me["ts_user"], me["current"]),
+                         (ADMIN, "tailscale", TS_IP, "me@example.com", True))
+        token = csrf_of(c.get("/dashboard").get_data(as_text=True))
+        c.post("/logout", data={"csrf_token": token})
+        self.assertNotIn(sid[:8], {r["id"] for r in sessions.listing()})
+
+    def test_revoke_other_device(self):
+        phone = remote_client(self.app)
+        self.full_login(phone)
+        self.assertEqual(phone.get("/dashboard").status_code, 200)
+        self._fresh_step()
+        self.full_login(self.c)                                          # 서버 안에서 관리
+        h = {"X-CSRF-Token": csrf_of(self.c.get("/dashboard").get_data(as_text=True))}
+        lst = self.c.get("/api/sessions").get_json()["sessions"]
+        target = [x for x in lst if x["channel"] == "tailscale" and x["id"] == self._sid(phone)[:8]][0]
+        mine = [x for x in lst if x["current"]][0]
+        self.assertEqual(self.c.delete(f"/api/sessions/{mine['id']}", json={}, headers=h).status_code, 400)
+        r = self.c.delete(f"/api/sessions/{target['id']}", json={}, headers=h)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(audit.read(1)[0]["action"], "auth.session_revoke")
+        self.assertEqual(phone.get("/dashboard").status_code, 302)       # 휴대폰은 로그아웃됨
+        self.assertEqual(self.c.get("/dashboard").status_code, 200)
+        self.assertEqual(self.c.delete("/api/sessions/zzzzzzzz", json={}, headers=h).status_code, 404)
+
+    def test_revoke_others(self):
+        a, b = remote_client(self.app), self.app.test_client()
+        self.full_login(a)
+        self._fresh_step()
+        self.full_login(b)
+        self._fresh_step()
+        self.full_login(self.c)
+        h = {"X-CSRF-Token": csrf_of(self.c.get("/dashboard").get_data(as_text=True))}
+        r = self.c.post("/api/sessions/revoke-others", json={}, headers=h)
+        self.assertGreaterEqual(r.get_json()["removed"], 2)
+        self.assertEqual(a.get("/dashboard").status_code, 302)
+        self.assertEqual(b.get("/dashboard").status_code, 302)
+        self.assertEqual(self.c.get("/dashboard").status_code, 200)
+        self.assertIn(auth.t("sessions.title"), self.c.get("/sessions").get_data(as_text=True))
+
+    def test_cookie_without_registry_entry_is_logged_out(self):
+        c = self.app.test_client()
+        with c.session_transaction() as s:                               # 13-2 이전 세션처럼 sid 없음
+            s["user"] = ADMIN
+            s["login_at"] = s["last_seen"] = time.time()
+        self.assertEqual(c.get("/dashboard").status_code, 302)
+
+    def test_touch_throttled(self):
+        from lac.core import sessions
+        sid = sessions.create("x", "local", "127.0.0.1", None, "ua", now=1000)
+        sessions.touch(sid, now=1030)
+        self.assertEqual(sessions._load()[sid]["last_seen"], 1000)
+        sessions.touch(sid, now=1061)
+        self.assertEqual(sessions._load()[sid]["last_seen"], 1061)
+        self.assertIsNone(sessions.resolve("short"))
+        sessions.remove(sid)
+
+
+class AuditChannelTest(RemoteBase):
+    def test_channel_filter_and_facets(self):
+        c = remote_client(self.app)
+        self.full_login(c)
+        rows = audit.query({"channel": "tailscale"}, per_page=500)["entries"]
+        self.assertTrue(rows and all(e.get("channel") == "tailscale" for e in rows))
+        local = audit.query({"channel": "local"}, per_page=500)["entries"]
+        self.assertTrue(all("channel" not in e for e in local))
+        self.assertIn("tailscale", audit.facets()["channels"])
 
 
 class TuiOtpTest(RemoteBase):

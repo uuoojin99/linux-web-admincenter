@@ -11,7 +11,9 @@
     · Funnel·Tailscale 밖 주소·로컬 밖 연결은 403
     · TOTP 를 등록하지 않은 계정은 로그인할 수 없다
     · 세션은 들어온 입구에 묶인다. 유휴 10분·최대 2시간
-    · 13-1 동안은 조회 전용: 로그인·로그아웃·서버 고르기 밖의 변경 요청은 403 (13-2 에서 OTP 재입력으로 바꿈)
+    · 변경 요청은 최근 5분 안에 OTP 를 입력했어야 한다 (로그인 OTP 포함, /api/auth/stepup). 아니면 403 auth.stepup_required
+    · 되돌리기 어려운 작업(IP·DNS 변경, 인터페이스 끄기, 방화벽 끄기, 전체 업그레이드)은 403 remote.blocked
+- 로그인 기기(Phase 13-2, sessions.py): 세션마다 서버 목록에 등록, 목록에서 지우면 그 기기는 로그아웃된다.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from flask import (Blueprint, abort, jsonify, redirect, render_template, request
                    url_for)
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import audit, channel, lockout, totp
+from . import audit, channel, lockout, sessions, totp
 from .config import admin_hint, lac_home, write_private
 from .i18n import safe_next, t
 
@@ -41,8 +43,24 @@ IDLE_TIMEOUT = 30 * 60
 REMOTE_IDLE_TIMEOUT = 10 * 60          # 외부 입구 (Phase 13)
 REMOTE_MAX_AGE = 2 * 3600
 OTP_PENDING_SECONDS = 5 * 60           # 비밀번호 확인 뒤 OTP 를 입력할 수 있는 시간
-# 외부 입구에서 13-1 동안 허용하는 변경 요청 (나머지는 조회 전용으로 403)
-REMOTE_ALLOWED_WRITES = {"auth.login", "auth.logout", "hosts.api_open", "hosts.api_select"}
+STEPUP_SECONDS = 5 * 60                 # 외부에서 OTP 를 입력한 뒤 변경할 수 있는 시간
+# 외부 입구에서 OTP 재입력 없이 받는 POST (변경이 아니거나 재입력 자체)
+REMOTE_EXEMPT_WRITES = {"auth.login", "auth.logout", "auth.stepup", "hosts.api_open", "hosts.api_select"}
+
+
+def remote_blocked() -> bool:
+    """외부 입구에서 막는 작업: 휴대폰으로 하다 실수하면 접속이 끊겨 되돌릴 수 없는 것."""
+    ep, va = request.endpoint, request.view_args or {}
+    if ep == "network.api_link":
+        return va.get("state") == "down"
+    if ep == "network.api_config":
+        return True
+    if ep == "firewall.api_state":
+        return va.get("state") == "disable"
+    if ep == "packages.api_start":
+        d = request.get_json(silent=True) or {}
+        return isinstance(d, dict) and d.get("op") == "upgrade" and not d.get("packages")
+    return False
 from .lockout import LOCK_SECONDS, MAX_FAILS  # noqa: E402  (기존 이름 유지)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_ENDPOINTS = {"auth.login", "i18n.set_lang", "static"}
@@ -158,16 +176,20 @@ def guard():
     if current_user():
         remote = ch == channel.TAILSCALE
         idle = REMOTE_IDLE_TIMEOUT if remote else IDLE_TIMEOUT
+        user, sid = current_user(), session.get("sid")
         if session.get("channel", channel.LOCAL) != ch:   # 다른 입구에서 만든 세션은 쓰지 않는다
-            user = current_user()
             session.clear()
             audit.record("auth.session_expired", "denied", user=user, source=_client_ip(), message="channel")
-        elif now - session.get("last_seen", now) > idle or (remote and now - session.get("login_at", now) > REMOTE_MAX_AGE):
-            user = current_user()
+        elif not sessions.valid(sid, user):               # 강제 로그아웃됨 (또는 13-2 이전 세션)
             session.clear()
+            audit.record("auth.session_expired", "denied", user=user, source=_client_ip(), message="revoked")
+        elif now - session.get("last_seen", now) > idle or (remote and now - session.get("login_at", now) > REMOTE_MAX_AGE):
+            session.clear()
+            sessions.remove(sid)
             audit.record("auth.session_expired", "success", user=user, source=_client_ip())
         else:
             session["last_seen"] = now
+            sessions.touch(sid, now)
     elif session.get("otp_pending") and now - session["otp_pending"].get("at", 0) > OTP_PENDING_SECONDS:
         session.pop("otp_pending", None)
 
@@ -179,9 +201,14 @@ def guard():
                 return jsonify(error=t("error.csrf"), code="error.csrf"), 400
             abort(400, description=t("error.csrf"))
 
-    if ch == channel.TAILSCALE and request.method not in SAFE_METHODS \
-            and request.endpoint not in REMOTE_ALLOWED_WRITES:
-        return _deny("remote.readonly")
+    if ch == channel.TAILSCALE and current_user() and request.method not in SAFE_METHODS \
+            and request.endpoint not in REMOTE_EXEMPT_WRITES:
+        if remote_blocked():
+            audit.record("remote.blocked", "denied", user=current_user(), source=_client_ip(),
+                         target=request.path[:120])
+            return _deny("remote.blocked")
+        if now - session.get("stepup_at", 0) > STEPUP_SECONDS:
+            return _deny("auth.stepup_required")
 
     if request.endpoint in PUBLIC_ENDPOINTS or current_user():
         return None
@@ -202,6 +229,9 @@ def _finish_login(username: str, ip: str, method: str | None = None):
     session["user"] = username
     session["login_at"] = session["last_seen"] = time.time()
     session["channel"] = channel.current()
+    if method:   # 방금 OTP 를 입력함 → 외부에서도 5분 동안 바로 변경 가능
+        session["stepup_at"] = session["login_at"]
+    session["sid"] = sessions.create(username, session["channel"], ip, channel.identity(), sessions.client_ua())
     csrf_token()
     audit.record("auth.login", "success", user=username, source=ip, message=method)
     return redirect(safe_next(request.args.get("next")))
@@ -261,9 +291,31 @@ def login():
     return _render_login(stage="otp")
 
 
+@bp.post("/api/auth/stepup")
+def stepup():
+    """OTP 다시 입력 (외부에서 변경하기 전). 맞으면 5분 동안 변경 가능."""
+    user, ip = current_user(), _client_ip()
+    if not totp.enabled(user):
+        return jsonify(error=t("auth.stepup_no_totp"), code="auth.stepup_no_totp"), 400
+    if _locked(ip):
+        audit.record("auth.stepup", "denied", user=user, source=ip, message="locked")
+        return jsonify(error=t("auth.locked", minutes=LOCK_SECONDS // 60), code="auth.locked"), 429
+    d = request.get_json(silent=True) or {}
+    method = totp.verify(user, str(d.get("otp", ""))[:16])
+    if not method:
+        lockout.fail(f"web:{ip}")
+        audit.record("auth.stepup", "failure", user=user, source=ip)
+        return jsonify(error=t("auth.otp_failed"), code="auth.otp_failed"), 400
+    lockout.clear(f"web:{ip}")
+    session["stepup_at"] = time.time()
+    audit.record("auth.stepup", "success", user=user, source=ip, message=method)
+    return jsonify(ok=True, seconds=STEPUP_SECONDS)
+
+
 @bp.post("/logout")
 def logout():
     user = current_user()
+    sessions.remove(session.get("sid"))
     session.clear()
     if user:
         audit.record("auth.logout", "success", user=user, source=_client_ip())

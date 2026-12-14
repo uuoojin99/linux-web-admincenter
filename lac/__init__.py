@@ -16,7 +16,7 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import HTTPException
 
 import collectors
-from lac.core import auth, channel, fs, hosts, i18n, jobs, privilege, runner, search
+from lac.core import auth, channel, fs, hosts, i18n, jobs, privilege, runner, search, sessions
 from lac.core.config import INSTALL_DIR, VERSION, secret_key
 from lac.core.target import TargetError
 from lac.modules.registry import BY_ID, MODULES
@@ -78,6 +78,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(search.bp)
     app.register_blueprint(fs.bp)
     app.register_blueprint(hosts.bp)
+    app.register_blueprint(sessions.bp)
     app.before_request(auth.guard)
     app.before_request(hosts.apply_selection)   # 고른 서버를 요청의 대상으로 (인증 확인 뒤)
 
@@ -120,10 +121,7 @@ def _placeholder_view(module_id: str):
 def _host_values() -> dict:
     if not auth.current_user():
         return {"lac_hosts": [], "lac_host": "local"}
-    hv = hosts.template_values()
-    if channel.is_remote():   # 외부 입구(13-1)는 조회 전용: 노드 변경 버튼도 비활성
-        hv["lac_host_writable"] = False
-    return hv
+    return hosts.template_values()
 
 
 def _register_template_context(app: Flask) -> None:
@@ -145,8 +143,7 @@ def _register_template_context(app: Flask) -> None:
             **(hv := _host_values()),
             # 변경 버튼 사용 가능 여부: 지금 서버는 helper, 노드는 sudo 점검 결과 (Phase 12)
             "lac_channel": channel.current(),
-            # 외부 입구(Phase 13-1)는 조회 전용 → 변경 버튼 비활성
-            "priv_available": bool(auth.current_user()) and not channel.is_remote() and (
+            "priv_available": bool(auth.current_user()) and (
                 bool(hv.get("lac_host_writable")) if hv.get("lac_host", "local") != "local" else privilege.status()["available"]),
             "priv_outdated": bool(auth.current_user()) and privilege.status().get("outdated", False),
         }

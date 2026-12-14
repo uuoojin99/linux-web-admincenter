@@ -486,3 +486,29 @@ ol.steps pre { white-space: pre-wrap; word-break: break-all; margin: .35rem 0; }
 .target-server.remote { border-width: 2px; border-color: var(--supp); }
 .target-server.remote.danger { border-color: var(--danger); }
 .target-server.remote .target-server-name { color: var(--danger); }
+
+/* ---- 휴대폰 상단바 (Phase 13-3): 두 줄 배치, 아이콘 버튼 ----
+   1줄: 로고(이름은 남는 폭만큼, 넘치면 …) · 서버 선택 · 테마 · 사용자 메뉴
+   2줄: 통합 검색 (전체 폭)
+   언어 전환은 사용자 메뉴의 '언어' 설정으로 대신한다. */
+@media (max-width: 760px) {
+  .topbar { flex-wrap: wrap; gap: .5rem; padding: .5rem .75rem; }
+  .brand { flex: 1 1 0; min-width: 0; gap: .5rem; }   /* 기준 폭 0: 버튼을 밀어내지 않고 이름이 줄어든다 */
+  .logo { width: 34px; height: 34px; flex: none; }
+  .brand-text { min-width: 0; }
+  .brand-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .top-actions { margin-left: auto; gap: .35rem; flex: none; }
+  .lang-label, .theme-label, .user-label { display: none; }
+  .top-actions .btn { display: inline-flex; align-items: center; justify-content: center;
+                      min-width: 38px; min-height: 38px; padding: .35rem .5rem; }
+  .top-actions .btn.lang-toggle { display: none; }
+  .layout, html.nav-collapsed .layout:not(.no-nav) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  /* minmax(0,…): 넓은 표가 페이지 전체를 옆으로 밀지 않고 표 안에서 가로 스크롤 */   /* 남는 높이는 본문에만 (메뉴 줄이 늘어나지 않게) */
+  .host-switch select { max-width: 9rem; min-height: 38px; }
+  .global-search { order: 3; flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .global-search input { font-size: 16px; }   /* 모바일 브라우저가 입력할 때 확대하지 않도록 */
+  .menu-panel { width: min(280px, calc(100vw - 1.5rem)); max-height: calc(100vh - 5rem); overflow: auto; }
+}
+@media (max-width: 380px) {
+  .brand-text { display: none; }
+}

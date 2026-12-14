@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ t('sessions.title') }} · {{ t('app.name') }}{% endblock %}
+{% block content %}
+<div class="module-head"><h1>{{ t('sessions.title') }}</h1>
+  <button class="btn small-btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+  <button class="btn small-btn danger" id="revoke-others" type="button">{{ t('sessions.revoke_others') }}</button></div>
+<p class="lead">{{ t('sessions.lead') }}</p>
+<section class="card table-wrap">
+  <table class="data-table">
+    <thead><tr><th>{{ t('sessions.col.user') }}</th><th>{{ t('sessions.col.channel') }}</th><th>{{ t('sessions.col.device') }}</th>
+      <th>{{ t('sessions.col.login') }}</th><th>{{ t('sessions.col.last') }}</th><th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/sessions.js') }}"></script>{% endblock %}

@@ -33,7 +33,40 @@ window.LAC = (() => {
   const pageHost = document.querySelector('meta[name="lac-host"]')?.content || "local";
   let hostConfirmed = null;   // 되돌릴 수 없는 작업 확인 창에서 입력한 서버 이름 (본문 confirm_host 로 보냄)
 
+  // 외부 접속(Tailscale, Phase 13-2): 서버가 OTP 재입력을 요구하면(403 auth.stepup_required) OTP 를 받고 같은 요청을 한 번 다시 보낸다
+  async function stepUp() {
+    let note = t("auth.stepup_intro");
+    for (let i = 0; i < 3; i++) {
+      const v = await form({
+        title: t("auth.stepup_title"), intro: note, submit: t("auth.otp_submit"), server: false,
+        fields: [{ name: "otp", label: t("auth.otp"), required: true,
+                   attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "9", spellcheck: "false" } }],
+      });
+      if (!v) return false;
+      try {
+        await request("/api/auth/stepup", { method: "POST", body: JSON.stringify({ otp: v.otp }),
+                                            headers: { "Content-Type": "application/json" }, _noStepUp: true });
+        return true;
+      } catch (err) {
+        if (err.code === "auth.locked") throw err;
+        note = err.message;
+      }
+    }
+    return false;
+  }
+
   async function request(url, opts = {}) {
+    const { _noStepUp, ...fetchOpts } = opts;
+    try {
+      return await requestOnce(url, fetchOpts);
+    } catch (err) {
+      if (err.code !== "auth.stepup_required" || _noStepUp) throw err;
+      if (!(await stepUp())) throw new Error(t("auth.stepup_cancelled"));
+      return requestOnce(url, fetchOpts);
+    }
+  }
+
+  async function requestOnce(url, opts = {}) {
     const headers = { Accept: "application/json", ...(opts.headers || {}) };
     if (opts.method && opts.method !== "GET") { headers["X-CSRF-Token"] = csrf; headers["X-LAC-Host"] = pageHost; }
     const r = await fetch(url, { credentials: "same-origin", ...opts, headers });

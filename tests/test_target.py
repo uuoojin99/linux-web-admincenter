@@ -291,7 +291,7 @@ class HostRecordTest(Base):
         self.assertIn("nodeaudit", audit.facets()["hosts"])
         text = audit.export_csv(audit.export_rows({}))
         self.assertTrue(text.splitlines()[0].startswith("ts,user,os_user"))   # 기존 열 순서 유지
-        self.assertTrue(text.splitlines()[0].endswith(",host,rid"))   # Phase 9 host, Phase 11 rid 는 끝에
+        self.assertTrue(text.splitlines()[0].endswith(",host,rid,channel,ts_user"))   # Phase 9 host·11 rid·13 channel 은 끝에
         e = audit.record("user.create", "success", target="c", host="nodeaudit", rid="0123456789abcdef")
         self.assertEqual(e["rid"], "0123456789abcdef")
         self.assertNotIn("rid", audit.record("user.create", "success", target="d"))   # 지금 서버 작업에는 없음
