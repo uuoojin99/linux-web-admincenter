@@ -20,6 +20,7 @@
       </select>
       <label class="small nowrap"><input type="checkbox" id="fx-hidden"> {{ t('files.show_hidden') }}</label>
     </div>
+    <div class="fx-actions" id="fx-new"></div>
     <p class="muted small hidden" id="via-root">{{ t('picker.via_root') }}</p>
     <p class="muted small hidden" id="list-note"></p>
     <div class="table-wrap picker-list fx-list-wrap"><table aria-label="{{ t('permissions.children') }}">
@@ -36,6 +37,7 @@
         <b id="sel-name"></b>
         <code class="small muted" id="sel-path"></code>
       </div>
+      <div class="fx-actions" id="sel-actions"></div>
     </div>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" aria-selected="true" data-tab="content">{{ t('files.tab.content') }}</button>

@@ -1,7 +1,7 @@
 "use strict";
 // 파일 및 권한: 왼쪽 탐색기(현재 폴더 목록) + 오른쪽 선택 항목(내용·권한·ACL·상세)
 (() => {
-  const { t, el, send, getJSON, showError, actionButton, act, form, confirmSimple, fmt, fmtTime } = window.LAC;
+  const { t, el, send, getJSON, showError, actionButton, act, form, confirmSimple, confirmTyped, fmt, fmtTime } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const LS_HIDDEN = "lac.files.hidden", LS_SORT = "lac.files.sort", LS_TAB = "lac.files.tab";
   let DIR = null;          // 현재 폴더 (inspect 결과, children 포함)
@@ -73,6 +73,87 @@
   function renderHead(d) {
     $("#sel-name").textContent = (isDir(d) ? "📁 " : "📄 ") + d.name + (isDir(d) ? "/" : "");
     $("#sel-path").textContent = d.path;
+    const blocked = d.policy.change;   // 시스템 보호 경로·최상위 디렉터리: 이름 바꾸기·이동·삭제 불가 (복사는 가능)
+    const opt = { title: blocked ? policyMsg(blocked) : "" };
+    const btns = [
+      [actionButton(t("files.rename"), () => renameItem(d), opt), true],
+      [actionButton(t("files.copy"), () => transferItem(d, false)), false],
+      [actionButton(t("files.move"), () => transferItem(d, true), opt), true],
+      [actionButton(t("common.delete"), () => deleteItem(d), { ...opt, danger: true }), true],
+    ].map(([b, guarded]) => { if (guarded && blocked) b.disabled = true; return b; });
+    $("#sel-actions").replaceChildren(...btns);
+  }
+
+  function renderNewButtons() {
+    $("#fx-new").replaceChildren(actionButton("＋ " + t("files.new_folder"), () => newItem("mkdir")),
+      actionButton("＋ " + t("files.new_file"), () => newItem("create")));
+  }
+
+  // ------------------------------------------------------------ 만들기·이름 바꾸기·삭제·복사·이동
+  const join = (dir, name) => (dir === "/" ? "" : dir) + "/" + name;
+  const nameRule = (v) => {
+    const n = (v || "").trim();
+    if (!n) return t("common.required", { field: t("files.name") });
+    if (n.includes("/") || n === "." || n === "..") return t("files.invalid_name");
+    return null;
+  };
+
+  async function newItem(kind) {
+    const v = await form({ title: t(kind === "mkdir" ? "files.new_folder" : "files.new_file"), submit: t("files.create"),
+      intro: t("files.new_in", { path: DIR.path }),
+      fields: [{ name: "name", label: t("files.name"), required: true, attrs: { autocomplete: "off", spellcheck: "false" } }],
+      validate: (x) => nameRule(x.name) });
+    if (!v) return;
+    const name = v.name.trim();
+    await act(send(`/api/permissions/${kind}`, "POST", { parent: DIR.path, name }), () => go(DIR.path, join(DIR.path, name)));
+  }
+
+  async function renameItem(d) {
+    const v = await form({ title: t("files.rename_title", { name: d.name }), submit: t("files.rename"),
+      fields: [{ name: "name", label: t("files.new_name"), value: d.name, required: true, attrs: { autocomplete: "off", spellcheck: "false" } }],
+      validate: (x) => nameRule(x.name) || (x.name.trim() === d.name ? t("files.same_name") : null) });
+    if (!v) return;
+    const name = v.name.trim(), parent = d.path.replace(/\/[^/]*$/, "") || "/";
+    const target = join(parent, name);
+    await act(send("/api/permissions/rename", "POST", { path: d.path, name }),
+      () => (d.path === DIR.path ? go(target) : go(DIR.path, target)));
+  }
+
+  async function deleteItem(d) {
+    let recursive = false, confirm = null;
+    if (isDir(d) && d.type === "dir") {
+      const u = await getJSON("/api/permissions/usage?path=" + encodeURIComponent(d.path));
+      if (u.files + u.dirs > 0) {
+        const body = t("files.delete_dir_body", { path: d.path, files: u.files.toLocaleString(), dirs: u.dirs.toLocaleString(),
+          size: fmt.bytes(u.bytes) }) + (u.partial ? " " + t("files.usage_partial") : "");
+        const v = await confirmTyped({ title: t("files.delete_title", { name: d.name }), message: body, expect: d.name, submit: t("common.delete") });
+        if (!v) return;
+        recursive = true; confirm = v.confirm;
+      }
+    }
+    if (!recursive && !(await confirmSimple(t("files.delete_title", { name: d.name }),
+      t(isDir(d) && d.type === "dir" ? "files.delete_empty_body" : "files.delete_body", { path: d.path }), t("common.delete"), true))) return;
+    const parent = d.path.replace(/\/[^/]*$/, "") || "/";
+    await act(send("/api/permissions/delete", "POST", { path: d.path, recursive, ...(confirm ? { confirm } : {}) }),
+      () => (d.path === DIR.path ? go(parent) : go(DIR.path)));
+  }
+
+  async function transferItem(d, move) {
+    const v = await form({ title: t(move ? "files.move_title" : "files.copy_title", { name: d.name }),
+      submit: t(move ? "files.move" : "files.copy"),
+      intro: t(move ? "files.move_intro" : "files.copy_intro", { path: d.path }),
+      fields: [
+        { name: "dest", label: t("files.dest"), value: DIR.path, required: true, pick: { mode: "dir", title: t("files.dest") },
+          attrs: { spellcheck: "false" } },
+        { name: "name", label: t("files.name"), value: d.name, required: true, attrs: { autocomplete: "off", spellcheck: "false" } },
+      ],
+      validate: (x) => (!x.dest.trim().startsWith("/") ? t("permissions.invalid_path") : nameRule(x.name)
+        || (join(x.dest.trim().replace(/\/+$/, "") || "/", x.name.trim()) === d.path ? t("files.same_place") : null)) });
+    if (!v) return;
+    const dest = v.dest.trim().replace(/\/+$/, "") || "/", name = v.name.trim();
+    const target = join(dest, name);
+    await act(send(`/api/permissions/${move ? "move" : "copy"}`, "POST", { path: d.path, dest, name }),
+      () => (dest === DIR.path ? go(DIR.path, target) : (move && d.path === DIR.path ? go(target) : go(DIR.path))));
   }
 
   function renderPerm(d) {
@@ -302,6 +383,7 @@
     USERS = u.map((x) => x.name).sort(); GROUPS = g.map((x) => x.name).sort();
     document.body.append(el("datalist", { id: "acl-names" }, [...new Set([...USERS, ...GROUPS])].map((n) => el("option", { value: n }))));
   }).catch(() => {});
+  renderNewButtons();
   if (!["content", "perm", "acl", "detail"].includes(TAB)) TAB = "content";
   setTab(TAB);
   const qs = new URLSearchParams(location.search);

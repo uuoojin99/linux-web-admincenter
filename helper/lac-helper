@@ -56,8 +56,9 @@ BIN = {
     "ufw": "/usr/sbin/ufw", "sshd": "/usr/sbin/sshd", "systemd-run": "/usr/bin/systemd-run",
     "crontab": "/usr/bin/crontab", "mount": "/usr/bin/mount", "umount": "/usr/bin/umount",
     "lsblk": "/usr/bin/lsblk", "cryptsetup": "/usr/sbin/cryptsetup",
+    "mkdir": "/usr/bin/mkdir", "mv": "/usr/bin/mv", "cp": "/usr/bin/cp", "rm": "/usr/bin/rm",
 }
-for _k in ("chmod", "chown", "systemctl", "ip"):  # 배포판에 따라 /bin 에만 있을 수 있음
+for _k in ("chmod", "chown", "systemctl", "ip", "mkdir", "mv", "cp", "rm"):  # 배포판에 따라 /bin 에만 있을 수 있음
     if not os.path.exists(BIN[_k]):
         for _alt in (f"/bin/{_k}", f"/sbin/{_k}", f"/usr/sbin/{_k}"):
             if os.path.exists(_alt):
@@ -1391,6 +1392,247 @@ def plan_fs_read(p: dict) -> list[Step]:
     return [Step(["read", path], func=lambda: read_content(real))]
 
 
+# ================================================================ 파일·폴더 생성·이름 바꾸기·삭제·복사·이동 (F2)
+# 경로 규칙: 대상은 check_path 와 같은 금지 목록(시스템 경로·최상위 디렉터리 자체) + LAC 자신의 설치·데이터 경로.
+# 실행 계정: 바뀌는 디렉터리(만들 곳·지울 곳·옮길 곳)의 주인이
+#   - 일반 사용자(UID_MIN~UID_MAX) 면 그 계정으로 (runuser) - root 가 사용자 폴더에서 링크 속임수에 당하지 않게
+#   - 그 밖(root·시스템 계정)이면 root
+#   - 둘 이상의 계정이 섞이면 거부 (예: 사용자 홈 → /srv 이동은 복사 뒤 소유자 변경으로)
+# 덮어쓰기는 하지 않는다 (이미 있으면 거부). 내용이 있는 폴더 삭제·이동은 재귀 허용 경로(RECURSIVE_ROOTS) 아래에서만.
+FS_CHANGE_DENY = ("/opt/lac", "/var/lib/lac", "/etc/lac", "/usr/local/libexec/lac")
+FS_NAME_MAX = 255
+FS_USAGE_MAX_ENTRIES = 200000
+FS_USAGE_SECONDS = 10
+FS_CREATE_CODE = ("import os,sys\n"
+                  "os.close(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644))\n")
+
+
+def _fs_name(p: dict, key: str = "name") -> str:
+    v = p.get(key)
+    if not isinstance(v, str) or not v or len(v.encode()) > FS_NAME_MAX or v in (".", "..") \
+            or "/" in v or any(c in v for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", f"{key}: a single file name")
+    return v
+
+
+def _fs_abs(raw, what: str) -> str:
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", f"{what} must be an absolute path")
+    return os.path.normpath(raw)
+
+
+def _fs_denied(real: str) -> bool:
+    return (real in DENY_EXACT or any(_under(real, d) for d in DENY_PREFIXES)
+            or any(_under(real, d) for d in FS_CHANGE_DENY))
+
+
+def _fs_existing(raw, what: str = "path") -> str:
+    """바꿀 기존 항목 → 실제 경로. 링크 자체를 다룬다 (링크면 상위만 realpath)."""
+    path = _fs_abs(raw, what)
+    real = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)) if path != "/" else "/"
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", path)
+    if _fs_denied(real):   # 링크면 링크 자체만 본다 (가리키는 곳은 바꾸지 않음)
+        raise HelperError("helper.path_denied", real)
+    return real
+
+
+def _not_secret(real: str) -> None:
+    """비밀 파일(content_denied)은 이름 바꾸기·복사·이동으로 다른 이름이 되어 내용 보기 규칙을 피할 수 없게."""
+    if content_denied(real) or (not os.path.islink(real) and content_denied(os.path.realpath(real))):
+        raise HelperError("helper.path_denied", real)
+
+
+def _fs_dir(raw, what: str = "parent") -> str:
+    """만들거나 옮겨 넣을 디렉터리 → 실제 경로."""
+    real = os.path.realpath(_fs_abs(raw, what))
+    if not os.path.isdir(real):
+        raise HelperError("helper.not_found", f"{what}: {raw}")
+    if any(_under(real, d) for d in DENY_PREFIXES + FS_CHANGE_DENY):
+        raise HelperError("helper.path_denied", real)
+    return real
+
+
+def _fs_new(parent_real: str, name: str) -> str:
+    new = os.path.join(parent_real, name)
+    if _fs_denied(new):
+        raise HelperError("helper.path_denied", new)
+    if os.path.lexists(new):
+        raise HelperError("helper.exists", new)
+    return new
+
+
+def _fs_account(dirs: list[str]) -> str:
+    """바뀌는 디렉터리들의 실행 계정 이름 ('root' 또는 일반 사용자)."""
+    defs = _login_defs()
+    names = set()
+    for d in dirs:
+        uid = os.lstat(d).st_uid
+        if defs["UID_MIN"] <= uid <= defs["UID_MAX"]:
+            try:
+                names.add(pwd.getpwuid(uid).pw_name)
+            except KeyError:
+                raise HelperError("helper.owner_denied", f"uid {uid} has no account") from None
+        else:
+            names.add("root")
+    if len(names) != 1:
+        raise HelperError("helper.owner_mismatch", ", ".join(sorted(names)))
+    return names.pop()
+
+
+def _fs_as(account: str, argv: list[str]) -> list[str]:
+    return argv if account == "root" else [RUNUSER, "-u", account, "--"] + argv
+
+
+def _nonempty_dir(real: str) -> bool:
+    if os.path.islink(real) or not os.path.isdir(real):
+        return False
+    with os.scandir(real) as it:
+        return next(it, None) is not None
+
+
+def _need_recursive_root(real: str) -> None:
+    if not any(_under(real, r) and real != r for r in RECURSIVE_ROOTS):
+        raise HelperError("helper.recursive_denied", real)
+
+
+def _home_dirs() -> set:
+    return {u["home"].rstrip("/") for u in _passwd().values() if u["home"] not in ("", "/")}
+
+
+def _fs_result(account: str, path: str | None = None):
+    return lambda: {"account": account, "path": path}
+
+
+def plan_fs_mkdir(p: dict) -> list[Step]:
+    parent = _fs_dir(p.get("parent"))
+    new = _fs_new(parent, _fs_name(p))
+    acct = _fs_account([parent])
+    return [Step(_fs_as(acct, [BIN["mkdir"], "-m", "755", "--", new])), Step(["result"], func=_fs_result(acct, new))]
+
+
+def plan_fs_create(p: dict) -> list[Step]:
+    parent = _fs_dir(p.get("parent"))
+    new = _fs_new(parent, _fs_name(p))
+    acct = _fs_account([parent])
+    argv = _fs_as(acct, [PYTHON3, "-I", "-c", FS_CREATE_CODE, new])
+    return [Step(argv, show=_fs_as(acct, ["create", new])), Step(["result"], func=_fs_result(acct, new))]
+
+
+def _no_clobber_mv(acct: str, src: str, dst: str) -> list[Step]:
+    """mv -n 은 대상이 생겨도 0 으로 끝날 수 있다 → 끝난 뒤 원본이 사라졌는지 확인."""
+    def check():
+        if os.path.lexists(src) or not os.path.lexists(dst):
+            raise HelperError("helper.exists", dst)
+        return {"account": acct, "path": dst}
+    return [Step(_fs_as(acct, [BIN["mv"], "-n", "-T", "--", src, dst])), Step(["check"], func=check)]
+
+
+def plan_fs_rename(p: dict) -> list[Step]:
+    src = _fs_existing(p.get("path"))
+    _not_secret(src)
+    parent = os.path.dirname(src)
+    dst = _fs_new(parent, _fs_name(p))
+    if src in _home_dirs():
+        raise HelperError("helper.protected", f"{src} is a home directory")
+    return _no_clobber_mv(_fs_account([parent]), src, dst)
+
+
+def plan_fs_delete(p: dict) -> list[Step]:
+    src = _fs_existing(p.get("path"))
+    parent = os.path.dirname(src)
+    if src in _home_dirs():
+        raise HelperError("helper.protected", f"{src} is a home directory")
+    if os.path.ismount(src):
+        raise HelperError("helper.protected", f"{src} is a mount point")
+    acct = _fs_account([parent])
+    if _nonempty_dir(src):
+        if p.get("recursive") is not True:
+            raise HelperError("helper.not_empty", src)
+        _need_recursive_root(src)
+        argv = [BIN["rm"], "-r", "--one-file-system", "--preserve-root=all", "--", src]
+    elif os.path.isdir(src) and not os.path.islink(src):
+        argv = [BIN["rm"], "-d", "--", src]
+    else:
+        argv = [BIN["rm"], "--", src]
+    return [Step(_fs_as(acct, argv)), Step(["result"], func=_fs_result(acct, src))]
+
+
+def _fs_transfer(p: dict, move: bool) -> list[Step]:
+    src = _fs_existing(p.get("path"))
+    _not_secret(src)
+    dest_dir = _fs_dir(p.get("dest"), "dest")
+    name = _fs_name(p) if p.get("name") else os.path.basename(src)
+    dst = _fs_new(dest_dir, name)
+    if not os.path.islink(src) and os.path.isdir(src) and _under(dest_dir, src):
+        raise HelperError("helper.invalid", "cannot put a folder inside itself")
+    if move and src in _home_dirs():
+        raise HelperError("helper.protected", f"{src} is a home directory")
+    if move and os.path.ismount(src):
+        raise HelperError("helper.protected", f"{src} is a mount point")
+    if move and _nonempty_dir(src):
+        _need_recursive_root(src)
+    acct = _fs_account([os.path.dirname(src), dest_dir] if move else [dest_dir])
+    if move:
+        return _no_clobber_mv(acct, src, dst)
+
+    def check():
+        if not os.path.lexists(dst):
+            raise HelperError("helper.failed", f"copy did not create {dst}")
+        return {"account": acct, "path": dst}
+    # -a: 링크는 링크로, 권한·시각 유지 (root 일 때 소유자도). -n: 덮어쓰지 않음. -T: 대상을 새 이름으로
+    return [Step(_fs_as(acct, [BIN["cp"], "-a", "-n", "-T", "--", src, dst])), Step(["check"], func=check)]
+
+
+def plan_fs_copy(p: dict) -> list[Step]:
+    return _fs_transfer(p, move=False)
+
+
+def plan_fs_move(p: dict) -> list[Step]:
+    return _fs_transfer(p, move=True)
+
+
+def fs_usage(real: str) -> dict:
+    """폴더 용량·항목 수 (읽기 전용, 링크는 따라가지 않음, 다른 파일 시스템은 건너뜀). 시간·개수 제한이 있으면 partial."""
+    import time
+    start, dev = time.monotonic(), os.lstat(real).st_dev
+    files = dirs = size = 0
+    partial = False
+    stack = [real]
+    while stack:
+        if files + dirs >= FS_USAGE_MAX_ENTRIES or time.monotonic() - start > FS_USAGE_SECONDS:
+            partial = True
+            break
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for e in it:
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        dirs += 1
+                        if st.st_dev == dev:
+                            stack.append(e.path)
+                    else:
+                        files += 1
+                        size += st.st_size
+        except OSError:
+            partial = True
+    return {"files": files, "dirs": dirs, "bytes": size, "partial": partial}
+
+
+def plan_fs_usage(p: dict) -> list[Step]:
+    raw = _fs_abs(p.get("path"), "path")
+    real = os.path.realpath(raw)
+    if any(_under(real, d) for d in READ_DENY):
+        raise HelperError("helper.path_denied", real)
+    if not os.path.isdir(real):
+        raise HelperError("helper.invalid", f"{raw} is not a directory")
+    return [Step(["usage", raw], func=lambda: fs_usage(real))]
+
+
 # ================================================================ 주인 계정 작업 (압축·해제·GPG)
 # LAC 실행 계정(lac)이 접근할 수 없는 사용자 파일을 '그 경로의 주인 계정'으로 처리한다.
 #   - 실행 계정은 요청에서 받지 않는다: helper 가 실제 경로(realpath)의 소유자를 확인해 정한다.
@@ -2117,7 +2359,9 @@ ACTIONS = {
     "cron.list": plan_cron_list, "cron.save": plan_cron_save,
     "disk.mount": plan_disk_mount, "disk.umount": plan_disk_umount,
     "integrity.hash": plan_integrity_hash, "integrity.tree": plan_integrity_tree,
-    "fs.list": plan_fs_list, "fs.read": plan_fs_read,
+    "fs.list": plan_fs_list, "fs.read": plan_fs_read, "fs.usage": plan_fs_usage,
+    "fs.mkdir": plan_fs_mkdir, "fs.create": plan_fs_create, "fs.rename": plan_fs_rename,
+    "fs.delete": plan_fs_delete, "fs.copy": plan_fs_copy, "fs.move": plan_fs_move,
     "userjob.start": plan_userjob_start,
     "userjob.list": plan_userjob_list,
     "crypt.status": plan_crypt_status, "crypt.open": plan_crypt_open, "crypt.close": plan_crypt_close,

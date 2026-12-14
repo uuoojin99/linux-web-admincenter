@@ -57,6 +57,9 @@ def remote_blocked() -> bool:
         return True
     if ep == "firewall.api_state":
         return va.get("state") == "disable"
+    if ep in ("permissions.api_delete", "permissions.api_chmod", "permissions.api_chown", "permissions.api_acl"):
+        d = request.get_json(silent=True) or {}   # 폴더 통째 삭제·하위 항목 전체 변경
+        return isinstance(d, dict) and d.get("recursive") is True
     if ep == "packages.api_start":
         d = request.get_json(silent=True) or {}
         return isinstance(d, dict) and d.get("op") == "upgrade" and not d.get("packages")

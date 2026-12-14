@@ -159,6 +159,54 @@ def content(raw: str) -> dict:
     return out
 
 
+def usage(raw: str) -> dict:
+    """폴더 용량·항목 수 (삭제 확인·상세). LAC 계정이 못 읽으면 helper fs.usage (읽기 전용)."""
+    path = normalize(raw)
+    real = os.path.realpath(path)
+    if not os.path.isdir(real):
+        raise PathError("files.not_dir")
+    h = helper_module()
+    if os.access(real, os.R_OK | os.X_OK):
+        out = h.fs_usage(real)
+        if not out["partial"]:
+            return dict(out, via="lac")
+    res = ops.query("fs.usage", {"path": path})
+    if res and res.get("data"):
+        return dict(res["data"], via="root")
+    return dict(h.fs_usage(real), via="lac")
+
+
+# ---------------------------------------------------------------- 생성·이름 바꾸기·삭제·복사·이동 (helper, 감사 기록)
+def mkdir(parent: str, name: str) -> dict:
+    return ops.perform("fs.mkdir", {"parent": normalize(parent), "name": name}, target=os.path.join(parent, str(name)))
+
+
+def create(parent: str, name: str) -> dict:
+    return ops.perform("fs.create", {"parent": normalize(parent), "name": name}, target=os.path.join(parent, str(name)))
+
+
+def rename(path: str, name: str) -> dict:
+    return ops.perform("fs.rename", {"path": normalize(path), "name": name}, target=path)
+
+
+def delete(path: str, recursive: bool) -> dict:
+    return ops.perform("fs.delete", {"path": normalize(path), "recursive": recursive}, target=path)
+
+
+def copy(path: str, dest: str, name: str | None) -> dict:
+    params = {"path": normalize(path), "dest": normalize(dest)}
+    if name:
+        params["name"] = name
+    return ops.perform("fs.copy", params, target=path)
+
+
+def move(path: str, dest: str, name: str | None) -> dict:
+    params = {"path": normalize(path), "dest": normalize(dest)}
+    if name:
+        params["name"] = name
+    return ops.perform("fs.move", params, target=path)
+
+
 def chmod(path: str, mode: str, recursive: bool) -> dict:
     return ops.perform("perm.chmod", {"path": normalize(path), "mode": mode, "recursive": recursive},
                        target=path)

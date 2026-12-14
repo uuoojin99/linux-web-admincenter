@@ -34,6 +34,14 @@ def api_content():
     return jsonify(d)
 
 
+@bp.get("/api/permissions/usage")
+def api_usage():
+    try:
+        return jsonify(collect("permissions.usage", raw=request.args.get("path", "")))
+    except service.PathError as exc:
+        return ops.bad(str(exc))
+
+
 def _path(d):
     try:
         return service.normalize(d.get("path")), None
@@ -67,3 +75,77 @@ def api_acl():
     if err:
         return err
     return ops.done(service.set_acl(path, d))
+
+
+# ---------------------------------------------------------------- 파일·폴더 만들기·이름 바꾸기·삭제·복사·이동 (F2)
+def _name(d, key="name", required=True):
+    v = d.get(key)
+    if v is None or v == "":
+        return (None, None) if not required else (None, ops.bad("files.invalid_name"))
+    if not isinstance(v, str) or "/" in v or v in (".", "..") or len(v.encode()) > 255 \
+            or any(c in v for c in "\x00\n\r"):
+        return None, ops.bad("files.invalid_name")
+    return v, None
+
+
+def _done(res):
+    data = res.get("data") or {}
+    return ops.done(res, account=data.get("account"), path=data.get("path"))
+
+
+@bp.post("/api/permissions/mkdir")
+@bp.post("/api/permissions/create")
+def api_new():
+    d = ops.json_body()
+    try:
+        parent = service.normalize(d.get("parent"))
+    except service.PathError as exc:
+        return ops.bad(str(exc))
+    name, err = _name(d)
+    if err:
+        return err
+    fn = service.mkdir if request.path.endswith("/mkdir") else service.create
+    return _done(fn(parent, name))
+
+
+@bp.post("/api/permissions/rename")
+def api_rename():
+    d = ops.json_body()
+    path, err = _path(d)
+    if err:
+        return err
+    name, err = _name(d)
+    if err:
+        return err
+    return _done(service.rename(path, name))
+
+
+@bp.post("/api/permissions/delete")
+def api_delete():
+    """삭제 (휴지통 없음). 내용이 있는 폴더는 recursive 와 폴더 이름 입력(confirm)이 함께 와야 한다."""
+    d = ops.json_body()
+    path, err = _path(d)
+    if err:
+        return err
+    recursive = d.get("recursive") is True
+    if recursive and d.get("confirm") != (path.rstrip("/").rsplit("/", 1)[-1] or "/"):
+        return ops.bad("files.confirm_mismatch")
+    return _done(service.delete(path, recursive))
+
+
+@bp.post("/api/permissions/copy")
+@bp.post("/api/permissions/move")
+def api_transfer():
+    d = ops.json_body()
+    path, err = _path(d)
+    if err:
+        return err
+    try:
+        dest = service.normalize(d.get("dest"))
+    except service.PathError as exc:
+        return ops.bad(str(exc))
+    name, err = _name(d, required=False)
+    if err:
+        return err
+    fn = service.move if request.path.endswith("/move") else service.copy
+    return _done(fn(path, dest, name))

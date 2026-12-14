@@ -328,13 +328,19 @@ class RemoteSessionTest(RemoteBase):
         c, h = self._remote_logged_in()
         blocked = [("post", "/api/network/eth0/down", {}), ("put", "/api/network/eth0/config", {"confirm": "eth0"}),
                    ("post", "/api/firewall/disable", {"confirm": "ufw"}), ("post", "/api/packages/jobs", {"op": "upgrade"}),
-                   ("post", "/api/packages/jobs", {"op": "upgrade", "packages": []})]
+                   ("post", "/api/packages/jobs", {"op": "upgrade", "packages": []}),
+                   ("post", "/api/permissions/delete", {"path": "/srv/x", "recursive": True, "confirm": "x"}),
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "755", "recursive": True}),
+                   ("post", "/api/permissions/chown", {"path": "/srv/x", "owner": "root", "recursive": True}),
+                   ("post", "/api/permissions/acl", {"path": "/srv/x", "op": "clear", "recursive": True})]
         for method, path, body in blocked:
             r = getattr(c._c, method)(path, json=body, headers=h, environ_overrides=c.overrides)
             self.assertEqual((r.status_code, r.get_json()["code"]), (403, "remote.blocked"), path)
         self.assertEqual(audit.read(1)[0]["action"], "remote.blocked")
         allowed = [("post", "/api/network/eth0/up", {}), ("post", "/api/firewall/enable", {}),
-                   ("post", "/api/packages/jobs", {"op": "upgrade", "packages": ["sl"]})]
+                   ("post", "/api/packages/jobs", {"op": "upgrade", "packages": ["sl"]}),
+                   ("post", "/api/permissions/delete", {"path": "/srv/x/file"}),
+                   ("post", "/api/permissions/chmod", {"path": "/srv/x", "mode": "755"})]
         for method, path, body in allowed:
             r = getattr(c._c, method)(path, json=body, headers=h, environ_overrides=c.overrides)
             self.assertNotIn((r.get_json() or {}).get("code"), ("remote.blocked", "auth.stepup_required"), path)

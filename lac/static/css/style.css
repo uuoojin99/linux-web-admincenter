@@ -520,6 +520,8 @@ ol.steps pre { white-space: pre-wrap; word-break: break-all; margin: .35rem 0; }
 .fx-browser .path-bar { flex-wrap: nowrap; }
 .fx-browser .path-bar input { min-width: 0; }
 .fx-detail dl.kv dd { min-width: 0; overflow-wrap: anywhere; }
+.fx-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.fx-browser .fx-actions { margin: 0 0 .5rem; }
 .fx-tools { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; margin: .5rem 0; }
 .fx-tools input[type=search] { flex: 1 1 10rem; min-width: 0; }
 .fx-list-wrap { max-height: calc(100vh - 19rem); min-height: 12rem; }
