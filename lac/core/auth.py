@@ -51,6 +51,8 @@ REMOTE_EXEMPT_WRITES = {"auth.login", "auth.logout", "auth.stepup", "hosts.api_o
 def remote_blocked() -> bool:
     """외부 입구에서 막는 작업: 휴대폰으로 하다 실수하면 접속이 끊겨 되돌릴 수 없는 것."""
     ep, va = request.endpoint, request.view_args or {}
+    if ep and ep.startswith("tailnet."):   # 외부 접속 설정·2단계 인증 등록은 서버에 직접 들어온 경우만
+        return True
     if ep == "network.api_link":
         return va.get("state") == "down"
     if ep == "network.api_config":

@@ -2627,6 +2627,289 @@ def plan_backup_delete_archive(p: dict) -> list[Step]:
 
 
 # ================================================================ 실행
+# ================================================================ 외부 접속 (Tailscale) - 웹 '외부 접속' 화면과 lac remote 가 함께 씀
+# LAC 를 설치한 이 서버에서만 (노드 무설치 실행에서는 거부). 인터넷 공개(Funnel)는 절대 켜지 않고, 켜져 있으면 입구를 열지 않는다.
+TS_BIN = "/usr/bin/tailscale"
+LAC_DEFAULTS = "/etc/default/lac-web"
+LAC_UNIT = "lac-web.service"
+TS_JOB_PREFIX = "lac-ts-"
+TS_REPO = "https://pkgs.tailscale.com/stable"
+TS_KEYRING = "/usr/share/keyrings/tailscale-archive-keyring.gpg"
+TS_SOURCES = "/etc/apt/sources.list.d/tailscale.list"
+OS_TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{0,31}$")
+REMOTE_MARK = "# 외부 입구 (Tailscale) - lac remote enable/disable 이 관리. 127.0.0.1 에만 열림"
+
+
+def _local_only() -> None:
+    if NODE_SOURCE:
+        raise HelperError("helper.invalid", "remote access is managed on the LAC server itself")
+
+
+def _os_release() -> dict:
+    out = {}
+    try:
+        with open("/etc/os-release", encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k:
+                    out[k] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+def _ts_os() -> dict:
+    osr = _os_release()
+    i, c = osr.get("ID", ""), osr.get("VERSION_CODENAME", "")
+    ok = i in ("ubuntu", "debian") and bool(OS_TOKEN_RE.match(c or "")) and bool(OS_TOKEN_RE.match(i))
+    return {"id": i, "codename": c, "name": osr.get("PRETTY_NAME", i), "supported": ok}
+
+
+def _ts_json(*args: str) -> dict:
+    if not os.path.exists(TS_BIN):
+        return {}
+    try:
+        cp = subprocess.run([TS_BIN, *args], capture_output=True, text=True, timeout=20, env=ENV)
+        return json.loads(cp.stdout) if cp.stdout.strip().startswith("{") else {}
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return {}
+
+
+def defaults_get(key: str) -> str | None:
+    try:
+        with open(LAC_DEFAULTS, encoding="utf-8") as f:
+            vals = [l.split("=", 1)[1].strip() for l in f if l.startswith(key + "=")]
+        return vals[-1] if vals else None
+    except OSError:
+        return None
+
+
+def defaults_set(key: str, value: str | None) -> None:
+    """/etc/default/lac-web 의 key 를 바꾼다 (None 이면 지움). lac remote 의 defaults_set 과 같은 모양."""
+    try:
+        with open(LAC_DEFAULTS, encoding="utf-8") as f:
+            lines = [l.rstrip("\n") for l in f]
+    except FileNotFoundError:
+        lines = []
+    lines = [l for l in lines if not l.startswith(key + "=") and l != REMOTE_MARK]
+    if value:
+        lines += [REMOTE_MARK, f"{key}={value}"]
+    tmp = LAC_DEFAULTS + ".lac-tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chown(tmp, 0, 0)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, LAC_DEFAULTS)
+
+
+def _listening(port: int) -> bool:
+    """127.0.0.1:port (또는 0.0.0.0) 에서 TCP 를 듣는 프로그램이 있는지 (/proc/net/tcp)."""
+    want = {f"0100007F:{port:04X}", f"00000000:{port:04X}"}
+    try:
+        with open("/proc/net/tcp", encoding="ascii") as f:
+            next(f)
+            return any(p[1] in want and p[3] == "0A" for p in (l.split() for l in f) if len(p) > 3)
+    except OSError:
+        return False
+
+
+def _ts_jobs() -> dict:
+    """설치·로그인 작업 중 가장 최근 것의 상태와 로그 끝부분."""
+    out = {}
+    for kind in ("install", "login"):
+        units = sorted(u for u, _, _ in _units(f"{TS_JOB_PREFIX}{kind}-"))
+        if not units:
+            continue
+        unit = units[-1]
+        cp = subprocess.run([BIN["systemctl"], "show", unit, "--no-pager", "-p", "ActiveState", "-p", "SubState",
+                             "-p", "Result", "-p", "ExecMainStatus"], capture_output=True, text=True, timeout=10, env=ENV)
+        props = dict(l.split("=", 1) for l in cp.stdout.splitlines() if "=" in l)
+        running = props.get("SubState") in ("running", "start", "start-pre")
+        log = subprocess.run(["/usr/bin/journalctl", "-u", unit, "-o", "cat", "--no-pager", "-q", "-n", "80"],
+                             capture_output=True, text=True, timeout=10, env=ENV).stdout
+        out[kind] = {"unit": unit, "running": running,
+                     "state": "running" if running else ("success" if props.get("Result") == "success"
+                                                         and props.get("ExecMainStatus", "0") == "0" else "failed"),
+                     "exit": props.get("ExecMainStatus"), "log": log[-6000:]}
+    return out
+
+
+def ts_state() -> dict:
+    rp = defaults_get("LAC_REMOTE_PORT")
+    rp = int(rp) if rp and rp.isdigit() else None
+    lp = defaults_get("LAC_PORT")
+    out = {"os": _ts_os(), "installed": os.path.exists(TS_BIN), "daemon": False,
+           "remote_port": rp, "lac_port": int(lp) if lp and lp.isdigit() else None,
+           "remote_listening": bool(rp and _listening(rp)), "jobs": _ts_jobs(), "hostname": os.uname().nodename}
+    if not out["installed"]:
+        return out
+    out["daemon"] = subprocess.run([BIN["systemctl"], "is-active", "-q", "tailscaled.service"], timeout=10, env=ENV).returncode == 0
+    st, serve = _ts_json("status", "--json"), _ts_json("serve", "status", "--json")
+    me = st.get("Self") or {}
+    tn = st.get("CurrentTailnet") or {}
+    user = ((st.get("User") or {}).get(str(me.get("UserID"))) or {}).get("LoginName")
+    proxy = None
+    for hp, web in (serve.get("Web") or {}).items():
+        if hp.endswith(":443"):
+            proxy = (((web or {}).get("Handlers") or {}).get("/") or {}).get("Proxy") or "other"
+    out.update({
+        "version": (st.get("Version") or "").split("-")[0] or None,
+        "state": st.get("BackendState") or ("Stopped" if out["daemon"] else "NoState"),
+        "auth_url": st.get("AuthURL") or None,
+        "dns": (me.get("DNSName") or "").rstrip(".") or None,
+        "ip": (me.get("TailscaleIPs") or [None])[0],
+        "tailnet": tn.get("Name"), "magicdns": bool(tn.get("MagicDNSEnabled")),
+        "cert_domains": list(st.get("CertDomains") or []), "user": user,
+        "funnel": any(bool(v) for v in (serve.get("AllowFunnel") or {}).values()),
+        "proxy443": proxy, "ours": bool(rp and proxy == f"http://127.0.0.1:{rp}"),
+    })
+    return out
+
+
+def plan_remote_status(p: dict) -> list[Step]:
+    _local_only()
+    return [Step(["tailscale", "status"], func=ts_state)]
+
+
+def _ts_busy() -> bool:
+    return any(sub in ("running", "start", "start-pre") for _, _, sub in _units(TS_JOB_PREFIX))
+
+
+def plan_remote_install(p: dict) -> list[Step]:
+    import time as _t
+    _local_only()
+    if os.path.exists(TS_BIN):
+        raise HelperError("helper.exists", "tailscale is already installed")
+    if not _ts_os()["supported"]:
+        raise HelperError("helper.unsupported", "only Ubuntu and Debian are supported")
+    if _ts_busy() or _running_jobs():
+        raise HelperError("helper.busy", "another job is running")
+    unit = f"{TS_JOB_PREFIX}install-{int(_t.time() * 1000)}"
+    argv = [BIN["systemd-run"], f"--unit={unit}", "--description=LAC tailscale install",
+            "--property=RemainAfterExit=yes", "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=LC_ALL=C",
+            "--", *self_cmd(unit, "remote.install_exec")]
+    return [Step(["cleanup", f"{TS_JOB_PREFIX}install-*"], func=lambda: _cleanup_units(f"{TS_JOB_PREFIX}install-", keep=1)),
+            Step(argv), Step(["job", unit], func=lambda: {"unit": unit})]
+
+
+def remote_install_exec() -> int:
+    """Tailscale 공식 apt 저장소를 추가하고 설치한다 (systemd 작업 또는 lac remote enable 이 부름). 진행 내용을 출력한다."""
+    import urllib.request
+    osr = _ts_os()
+    if not osr["supported"]:
+        print("지원하지 않는 운영체제입니다 (우분투·데비안만).", flush=True)
+        return 1
+    base = f"{TS_REPO}/{osr['id']}/{osr['codename']}"
+    print(f"[1/4] 서명 키 받기: {base}.noarmor.gpg", flush=True)
+    try:
+        with urllib.request.urlopen(base + ".noarmor.gpg", timeout=60) as r:
+            key = r.read(256 * 1024 + 1)
+        with urllib.request.urlopen(base + ".tailscale-keyring.list", timeout=60) as r:
+            src = r.read(4096).decode("utf-8", "replace")
+    except OSError as exc:
+        print(f"내려받기 실패: {exc}", flush=True)
+        return 1
+    # 받은 내용 검사: 바이너리 OpenPGP 공개키, 저장소 줄은 이 키로 서명된 pkgs.tailscale.com 한 곳만
+    if not key or len(key) > 256 * 1024 or not (key[0] & 0x80):
+        print("서명 키 형식이 올바르지 않습니다.", flush=True)
+        return 1
+    want = re.compile(rf"^deb \[signed-by={re.escape(TS_KEYRING)}\] {re.escape(TS_REPO)}/{osr['id']} {osr['codename']} main$")
+    lines = [l.strip() for l in src.splitlines() if l.strip() and not l.strip().startswith("#")]
+    if len(lines) != 1 or not want.match(lines[0]):
+        print("저장소 목록 형식이 예상과 다릅니다: " + " | ".join(lines)[:300], flush=True)
+        return 1
+    print(f"[2/4] 저장소 추가: {TS_SOURCES}", flush=True)
+    for path, data, mode in ((TS_KEYRING, key, 0o644), (TS_SOURCES, (lines[0] + "\n").encode(), 0o644)):
+        tmp = path + ".lac-tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, mode)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    env = {**APT_ENV}
+    for title, cmd in (("[3/4] apt-get update", ["/usr/bin/apt-get", "update"]),
+                       ("[4/4] apt-get install tailscale", ["/usr/bin/apt-get", *APT_OPTS, "install", "--", "tailscale"])):
+        print(title, flush=True)
+        rc = subprocess.run(cmd, env=env, timeout=1800).returncode
+        if rc != 0:
+            print(f"실패 (exit {rc})", flush=True)
+            return rc
+    rc = subprocess.run([BIN["systemctl"], "enable", "--now", "tailscaled.service"], env=ENV, timeout=60).returncode
+    print("tailscaled 시작" if rc == 0 else f"tailscaled 시작 실패 (exit {rc})", flush=True)
+    return rc
+
+
+def plan_remote_login(p: dict) -> list[Step]:
+    import time as _t
+    _local_only()
+    if not os.path.exists(TS_BIN):
+        raise HelperError("helper.not_found", "tailscale is not installed")
+    if _ts_busy():
+        raise HelperError("helper.busy", "another tailscale job is running")
+    if (_ts_json("status", "--json").get("BackendState")) == "Running":
+        raise HelperError("helper.exists", "already connected")
+    unit = f"{TS_JOB_PREFIX}login-{int(_t.time() * 1000)}"
+    # tailscale up 은 인증 주소를 내고 로그인될 때까지 기다린다 (15분 뒤 포기). 주소는 상태(AuthURL)에서 읽는다.
+    argv = [BIN["systemd-run"], f"--unit={unit}", "--description=LAC tailscale login",
+            "--property=RemainAfterExit=yes", "--setenv=LC_ALL=C", "--", TS_BIN, "up", "--timeout=15m"]
+    return [Step(["cleanup", f"{TS_JOB_PREFIX}login-*"], func=lambda: _cleanup_units(f"{TS_JOB_PREFIX}login-", keep=1)),
+            Step([BIN["systemctl"], "enable", "--now", "tailscaled.service"]),
+            Step(argv), Step(["job", unit], func=lambda: {"unit": unit})]
+
+
+def _restart_lac_step() -> Step:
+    """응답이 먼저 나간 뒤(2초 후) LAC 웹 서비스를 다시 시작한다."""
+    import time as _t
+    return Step([BIN["systemd-run"], f"--unit={TS_JOB_PREFIX}restart-{int(_t.time() * 1000)}", "--on-active=2",
+                 "--description=LAC restart (remote access)", BIN["systemctl"], "restart", LAC_UNIT])
+
+
+def plan_remote_enable(p: dict) -> list[Step]:
+    _local_only()
+    port = p.get("port", 5001)
+    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
+        raise HelperError("helper.invalid", "port must be 1024-65535")
+    lp = defaults_get("LAC_PORT")
+    if lp and lp.isdigit() and int(lp) == port:
+        raise HelperError("helper.invalid", "remote port must differ from LAC_PORT")
+    st = ts_state()
+    if not st["installed"] or st.get("state") != "Running":
+        raise HelperError("helper.ts_not_running", str(st.get("state")))
+    if st.get("funnel"):
+        raise HelperError("helper.ts_funnel", "Tailscale Funnel is on")
+    url = f"http://127.0.0.1:{port}"
+    if st.get("proxy443") not in (None, url):
+        raise HelperError("helper.ts_port_busy", f"serve 443 already points to {st.get('proxy443')}")
+    if not st.get("cert_domains"):
+        raise HelperError("helper.ts_https", "MagicDNS and HTTPS certificates are off")
+    if st["remote_port"] != port and _listening(port):
+        raise HelperError("helper.port_in_use", f"127.0.0.1:{port}")
+
+    def after() -> dict:
+        if _ts_json("serve", "status", "--json").get("AllowFunnel"):
+            subprocess.run([TS_BIN, "serve", "--https=443", "off"], capture_output=True, timeout=30, env=ENV)
+            raise HelperError("helper.ts_funnel", "Funnel turned on; reverted")
+        defaults_set("LAC_REMOTE_PORT", str(port))
+        return {"port": port, "dns": st.get("dns"), "restart": True}
+    return [Step([TS_BIN, "serve", "--bg", "--https=443", url], errors={1: "helper.ts_https"}),
+            Step(["set", LAC_DEFAULTS, f"LAC_REMOTE_PORT={port}"], func=after),
+            _restart_lac_step()]
+
+
+def plan_remote_disable(p: dict) -> list[Step]:
+    _local_only()
+    st = ts_state()
+    steps = []
+    if st["installed"] and st.get("ours"):
+        steps.append(Step([TS_BIN, "serve", "--https=443", "off"]))
+    steps.append(Step(["set", LAC_DEFAULTS, "LAC_REMOTE_PORT="],
+                      func=lambda: (defaults_set("LAC_REMOTE_PORT", None), {"restart": True,
+                                    "kept_other": st.get("proxy443") not in (None,) and not st.get("ours")})[1]))
+    steps.append(_restart_lac_step())
+    return steps
+
+
 ACTIONS = {
     "user.create": plan_user_create, "user.delete": plan_user_delete,
     "user.modify": plan_user_modify, "user.password": plan_user_password,
@@ -2654,6 +2937,8 @@ ACTIONS = {
     "backup.list": plan_backup_list, "backup.save": plan_backup_save, "backup.delete": plan_backup_delete,
     "backup.run": plan_backup_run, "backup.exec": plan_backup_exec, "backup.contents": plan_backup_contents,
     "backup.restore": plan_backup_restore, "backup.delete_archive": plan_backup_delete_archive,
+    "remote.status": plan_remote_status, "remote.install": plan_remote_install, "remote.login": plan_remote_login,
+    "remote.enable": plan_remote_enable, "remote.disable": plan_remote_disable,
 }
 
 
@@ -2710,6 +2995,9 @@ def main(argv: list[str]) -> int:
             return 0
         if len(argv) == 3 and argv[1] == "userjob.exec":
             return userjob_exec(argv[2])
+        if len(argv) == 2 and argv[1] == "remote.install_exec":
+            # Tailscale 설치 작업 (systemd-run 또는 lac remote enable): 진행 내용을 그대로 출력
+            return remote_install_exec()
         if len(argv) != 2:
             raise HelperError("helper.invalid", "usage: lac-helper <action> < params.json")
         raw = sys.stdin.read(MAX_INPUT + 1)

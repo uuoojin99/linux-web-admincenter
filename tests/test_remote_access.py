@@ -516,9 +516,13 @@ class CliTotpTest(RemoteBase):
 class DeployRemoteTest(unittest.TestCase):
     def test_lac_remote_commands_and_safety(self):
         s = (ROOT / "deploy" / "lac").read_text()
-        for must in ("remote_enable", "remote_disable", "tailscale serve --bg --https=443", "AllowFunnel",
-                     "totp.any_enabled()", "pkgs.tailscale.com/stable", "tailscale serve --https=443 off"):
+        for must in ("remote_enable", "remote_disable", "AllowFunnel", "totp.any_enabled()",
+                     'helper_call remote.enable', "helper_call remote.disable", '"$HELPER" remote.install_exec'):
             self.assertIn(must, s)
+        h = (ROOT / "helper" / "lac-helper").read_text()   # 실제 동작은 웹과 함께 쓰는 helper 에
+        for must in ('"serve", "--bg", "--https=443"', '"serve", "--https=443", "off"', 'TS_REPO = "https://pkgs.tailscale.com/stable"'):
+            self.assertIn(must, h)
+        self.assertNotIn("funnel", h.replace("Funnel", "").replace("_funnel", "").replace('"funnel"', "").lower().replace("helper.ts_funnel", ""))
         self.assertNotIn("tailscale funnel --bg", s)
         self.assertNotIn("0.0.0.0", s)
 

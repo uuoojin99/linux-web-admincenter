@@ -85,24 +85,34 @@ print("funnel=%d proxy443=%s dns=%s state=%s ip=%s" % (funnel, proxy or "-", (se
 
 ts_field() { echo "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 
+HELPER=/usr/local/libexec/lac/lac-helper
+
+# helper_call ACTION JSON: 웹 '외부 접속' 화면과 같은 helper 코드로 실행. 실패하면 이유를 출력하고 1
+helper_call() {
+    [ -x "$HELPER" ] || die "관리자 helper 가 설치되어 있지 않습니다. 저장소에서 'sudo sh install.sh' 를 실행하세요."
+    out=$(printf '%s' "$2" | "$HELPER" "$1" 2>&1) || true
+    LAC_OUT="$out" /usr/bin/python3 -I -c '
+import json, os, sys
+lines = os.environ.get("LAC_OUT", "").strip().splitlines()
+try:
+    r = json.loads(lines[-1])
+except (ValueError, IndexError):
+    print("helper 응답을 읽지 못했습니다: " + " ".join(lines)[-300:])
+    sys.exit(1)
+if r.get("ok"):
+    sys.exit(0)
+print("%s: %s" % (r.get("code"), r.get("detail")))
+sys.exit(1)'
+}
+
 install_tailscale() {
-    [ -r /etc/os-release ] || die "운영체제를 알 수 없습니다. https://tailscale.com/download/linux 를 보고 직접 설치하세요."
-    # shellcheck disable=SC1091
-    . /etc/os-release
-    case "${ID:-}" in ubuntu|debian) ;; *) die "우분투·데비안이 아닙니다. Tailscale 을 직접 설치한 뒤 다시 실행하세요." ;; esac
-    [ -n "${VERSION_CODENAME:-}" ] || die "배포판 코드 이름을 알 수 없습니다."
-    command -v curl >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl
     echo "Tailscale 공식 apt 저장소(pkgs.tailscale.com)를 추가하고 tailscale 을 설치합니다."
     if [ -t 0 ]; then
         printf "계속할까요? [y/N] "; read -r ans
         case "$ans" in y|Y|yes|YES) ;; *) echo "취소했습니다."; exit 1 ;; esac
     fi
-    base="https://pkgs.tailscale.com/stable/$ID/$VERSION_CODENAME"
-    curl -fsSL "$base.noarmor.gpg" -o /usr/share/keyrings/tailscale-archive-keyring.gpg
-    curl -fsSL "$base.tailscale-keyring.list" -o /etc/apt/sources.list.d/tailscale.list
-    DEBIAN_FRONTEND=noninteractive apt-get update -q
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -q tailscale
-    systemctl enable --now tailscaled
+    [ -x "$HELPER" ] || die "관리자 helper 가 설치되어 있지 않습니다. 저장소에서 'sudo sh install.sh' 를 실행하세요."
+    "$HELPER" remote.install_exec || die "Tailscale 설치에 실패했습니다."
 }
 
 remote_enable() {
@@ -120,51 +130,32 @@ remote_enable() {
         echo "Tailscale 에 로그인합니다. 아래에 나오는 주소를 브라우저에서 열어 로그인하세요 (휴대폰과 같은 계정)."
         tailscale up
     fi
-    info=$(ts_info)
-    [ "$(ts_field "$info" state)" = Running ] || die "Tailscale 이 연결되지 않았습니다: tailscale status 로 확인하세요."
-    [ "$(ts_field "$info" funnel)" = 0 ] || die "Tailscale Funnel(인터넷 공개)이 켜져 있습니다. 끄기 전에는 외부 입구를 열지 않습니다: tailscale funnel status"
-    p443=$(ts_field "$info" proxy443)
-    if [ "$p443" != "-" ] && [ "$p443" != "http://127.0.0.1:$rp" ]; then
-        die "tailscale serve 의 443 번을 이미 다른 곳($p443)이 쓰고 있습니다: tailscale serve status"
-    fi
-    echo "== 3) LAC 외부 입구 127.0.0.1:$rp"
-    old=$(defaults_get LAC_REMOTE_PORT)
-    if [ "$old" != "$rp" ] && ss -ltn | grep -q "127.0.0.1:$rp "; then
-        die "127.0.0.1:$rp 을 이미 다른 프로그램이 쓰고 있습니다. 다른 포트로: sudo lac remote enable --port <번호>"
-    fi
-    defaults_set LAC_REMOTE_PORT "$rp"
-    systemctl restart lac-web.service
-    wait_listen "$rp" || die "LAC 가 127.0.0.1:$rp 을 열지 못했습니다: lac logs"
-    echo "== 4) tailscale serve (내 Tailscale 기기에게만 HTTPS 443)"
-    if ! tailscale serve --bg --https=443 "http://127.0.0.1:$rp"; then
-        echo "tailscale serve 에 실패했습니다. Tailscale 관리 화면(https://login.tailscale.com/admin/dns)에서" >&2
-        echo "MagicDNS 와 HTTPS Certificates 를 켠 뒤 다시 실행하세요: sudo lac remote enable" >&2
+    echo "== 3) 외부 입구 열기: tailscale serve (내 Tailscale 기기에게만 HTTPS 443) → 127.0.0.1:$rp, LAC 재시작"
+    if ! msg=$(helper_call remote.enable "{\"port\": $rp}"); then
+        echo "$msg" >&2
+        case "$msg" in
+            helper.ts_https*) echo "Tailscale 관리 화면(https://login.tailscale.com/admin/dns)에서 MagicDNS 와 HTTPS Certificates 를 켠 뒤 다시 실행하세요." >&2 ;;
+            helper.ts_funnel*) echo "Funnel(인터넷 공개)을 끈 뒤 다시 실행하세요: tailscale funnel status" >&2 ;;
+            helper.ts_port_busy*) echo "tailscale serve 의 443 번을 다른 곳이 쓰고 있습니다: tailscale serve status" >&2 ;;
+            helper.port_in_use*) echo "다른 포트로: sudo lac remote enable --port <번호>" >&2 ;;
+        esac
         exit 1
     fi
+    sleep 3
+    wait_listen "$rp" || die "LAC 가 127.0.0.1:$rp 을 열지 못했습니다: lac logs"
     info=$(ts_info)
-    [ "$(ts_field "$info" funnel)" = 0 ] || { tailscale serve --https=443 off || true; die "Funnel 이 켜져 있어 되돌렸습니다."; }
     dns=$(ts_field "$info" dns)
     echo
     echo "외부 입구를 열었습니다 (인터넷에는 열리지 않음 - 내 Tailscale 기기에서만)."
     echo "  휴대폰: Tailscale 앱 설치 → 같은 계정으로 로그인 → 브라우저로  https://$dns"
-    echo "  지금은 조회 전용입니다. 로그인은 2단계 인증 계정만, 10분 동안 활동이 없으면 로그아웃됩니다."
+    echo "  로그인은 2단계 인증 계정만, 변경 작업은 OTP 를 다시 묻고, 10분 동안 활동이 없으면 로그아웃됩니다."
     echo "  권장: Tailscale 로그인 계정에 2단계 인증을 켜고, 접근 규칙(ACL)으로 이 서버($(ts_field "$info" ip)) 443 번만 허용하세요."
     echo "  끄기: sudo lac remote disable"
 }
 
 remote_disable() {
-    if command -v tailscale >/dev/null 2>&1; then
-        rp=$(defaults_get LAC_REMOTE_PORT)
-        p443=$(ts_field "$(ts_info)" proxy443)
-        if [ -n "$rp" ] && [ "$p443" = "http://127.0.0.1:$rp" ]; then
-            tailscale serve --https=443 off
-        elif [ "$p443" != "-" ]; then
-            echo "tailscale serve 443 은 LAC 가 아닌 곳($p443)을 가리켜 그대로 둡니다."
-        fi
-    fi
-    defaults_set LAC_REMOTE_PORT ""
-    systemctl restart lac-web.service
-    echo "외부 입구를 닫았습니다. Tailscale 자체는 그대로입니다 (지우려면: sudo apt-get remove tailscale)."
+    msg=$(helper_call remote.disable '{}') || die "$msg"
+    echo "외부 입구를 닫았습니다 (LAC 가 곧 다시 시작됩니다). Tailscale 자체는 그대로입니다 (지우려면: sudo apt-get remove tailscale)."
 }
 
 remote_status() {

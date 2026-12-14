@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ t('tailnet.title') }} · {{ t('app.name') }}{% endblock %}
+{% block content %}
+<div class="module-head"><h1>{{ t('tailnet.title') }}</h1>
+  <button class="btn small-btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button></div>
+<p class="lead">{{ t('tailnet.lead') }}</p>
+<div id="tn-notes"></div>
+<div id="tn-steps" class="tn-steps"><p class="muted">{{ t('common.loading') }}</p></div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/tailnet.js') }}"></script>{% endblock %}
