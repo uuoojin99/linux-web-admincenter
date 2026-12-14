@@ -719,6 +719,47 @@ window.LAC = (() => {
     });
   })();
 
+  // ------------------------------------------------------------ 휴대폰: 왼쪽 메뉴 서랍 (☰ 로 열고, ✕·바깥·Esc 로 닫기)
+  (function navDrawer() {
+    const openBtn = document.getElementById("nav-open");
+    const nav = document.getElementById("sidebar");
+    const backdrop = document.getElementById("nav-backdrop");
+    if (!openBtn || !nav || !backdrop) return;
+    const root = document.documentElement;
+    const set = (open) => {
+      root.classList.toggle("nav-drawer", open);
+      backdrop.hidden = !open;
+      openBtn.setAttribute("aria-expanded", String(open));
+      if (open) (nav.querySelector(".nav-item.active") || nav.querySelector(".nav-item"))?.focus();
+      else if (nav.contains(document.activeElement)) openBtn.focus();
+    };
+    openBtn.addEventListener("click", () => set(true));
+    document.getElementById("nav-close")?.addEventListener("click", () => set(false));
+    backdrop.addEventListener("click", () => set(false));
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && root.classList.contains("nav-drawer")) set(false); });
+    window.matchMedia("(min-width: 769px)").addEventListener?.("change", (m) => { if (m.matches) set(false); });
+  })();
+
+  // ------------------------------------------------------------ 좁은 화면: 검색창은 돋보기를 눌러 상단바 아래에 펼친다
+  (function searchToggle() {
+    const btn = document.getElementById("gs-open");
+    const input = document.getElementById("gs-input");
+    if (!btn || !input) return;
+    const root = document.documentElement;
+    const set = (open) => {
+      root.classList.toggle("gs-shown", open);
+      btn.setAttribute("aria-expanded", String(open));
+      if (open) input.focus();
+    };
+    btn.addEventListener("click", () => set(!root.classList.contains("gs-shown")));
+    // '/' 단축키로 검색할 때 숨어 있으면 먼저 펼친다 (focus 는 기존 단축키 처리가 한다)
+    document.addEventListener("keydown", (e) => {
+      const tag = (e.target.tagName || "").toLowerCase();
+      if (e.key === "/" && !["input", "textarea", "select"].includes(tag) && !input.offsetParent) set(true);
+      if (e.key === "Escape" && document.activeElement === input && root.classList.contains("gs-shown")) { set(false); btn.focus(); }
+    }, true);
+  })();
+
   // ------------------------------------------------------------ 모달: 배경(바깥) 클릭으로 닫기
   // 취소 버튼·Esc 와 같게 처리한다: cancel 이벤트를 보내므로 입력 대화상자는 '취소'(null)로 끝난다.
   // 안쪽에서 눌러 바깥에서 뗀 경우(글자 선택 끌기)는 닫지 않는다.

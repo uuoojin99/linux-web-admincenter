@@ -2133,5 +2133,12 @@
   "files.restore_body": "Restores {path} to the content kept at {time}. The current content is kept as a previous version too.",
   "files.invalid_content": "Invalid content.",
   "files.reload_needed": "Reopen the file, then save.",
-  "files.invalid_version": "Invalid version."
+  "files.invalid_version": "Invalid version.",
+  "hosts.response": "{ms} ms response",
+  "hosts.no_response": "No response",
+  "hosts.no_uptime": "No uptime",
+  "nav.menu": "Menu",
+  "nav.open": "Open menu",
+  "nav.close": "Close menu",
+  "search.open": "Search"
 }

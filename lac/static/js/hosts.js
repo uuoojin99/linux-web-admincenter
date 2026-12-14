@@ -15,16 +15,43 @@
   const pct = (v) => (v == null ? "-" : `${Math.round(v)}%`);
   const level = (lv, v) => lv || (v == null ? "" : v >= 90 ? "critical" : v >= 75 ? "warning" : "good");
 
-  function meter(label, value, lv, sub) {
-    const l = level(lv, value);
-    const fill = el("span");
+  // 아이콘 (시안 B): 인라인 SVG 를 DOM 으로 만든다 (CSP: style·스크립트 속성 없음)
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    server: [["rect", { x: 4, y: 4, width: 16, height: 6, rx: 1 }], ["rect", { x: 4, y: 14, width: 16, height: 6, rx: 1 }],
+             ["line", { x1: 8, y1: 7, x2: 8.01, y2: 7 }], ["line", { x1: 8, y1: 17, x2: 8.01, y2: 17 }]],
+    clock: [["circle", { cx: 12, cy: 12, r: 9 }], ["polyline", { points: "12 7 12 12 15.5 14" }]],
+    check: [["polyline", { points: "5 12 10 17 19 7" }]],
+    alert: [["circle", { cx: 12, cy: 12, r: 9 }], ["line", { x1: 12, y1: 8, x2: 12, y2: 12.5 }], ["line", { x1: 12, y1: 16, x2: 12.01, y2: 16 }]],
+    x: [["line", { x1: 6, y1: 6, x2: 18, y2: 18 }], ["line", { x1: 18, y1: 6, x2: 6, y2: 18 }]],
+    lock: [["rect", { x: 5, y: 11, width: 14, height: 9, rx: 2 }], ["path", { d: "M8 11V8a4 4 0 0 1 8 0v3" }]],
+    dot: [["circle", { cx: 12, cy: 12, r: 2.5 }]],
+    more: [["circle", { cx: 5, cy: 12, r: 1 }], ["circle", { cx: 12, cy: 12, r: 1 }], ["circle", { cx: 19, cy: 12, r: 1 }]],
+    next: [["polyline", { points: "9 6 15 12 9 18" }]],
+  };
+  function icon(name) {
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", `srv-ic ic-${name}`);
+    svg.setAttribute("aria-hidden", "true");
+    for (const [tag, attrs] of ICONS[name]) {
+      const n = document.createElementNS(SVGNS, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+      svg.append(n);
+    }
+    return svg;
+  }
+
+  // 사용량 막대 한 칸: 이름 / 가는 막대 / 값. 경고·위험이면 주황·빨강 (값이 없으면 —)
+  function meter(kind, label, value, lv, sub) {
+    const l = value == null ? "empty" : level(lv, value);
+    const fill = el("span", { class: "srv-fill" });
     fill.style.width = `${Math.max(0, Math.min(100, value ?? 0))}%`;   // 인라인 style 속성 대신 CSSOM (CSP)
-    return el("div", { class: `srv-meter ${l}` },
-      el("div", { class: "srv-meter-head" }, el("span", {}, label), el("b", {}, pct(value))),
-      el("div", { class: "srv-bar", role: "meter", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100",
-                  "aria-valuenow": String(Math.round(value ?? 0)) },
-        fill),
-      sub ? el("div", { class: "muted small" }, sub) : null);
+    return el("div", { class: `srv-meter m-${kind} ${l}` },
+      el("span", { class: "srv-meter-label" }, label),
+      el("div", { class: "srv-track", role: "meter", "aria-label": label, "aria-valuemin": "0", "aria-valuemax": "100",
+                  "aria-valuenow": String(Math.round(value ?? 0)) }, fill),
+      el("span", { class: "srv-meter-val" }, value == null ? "—" : pct(value), sub ? el("span", { class: "srv-meter-sub" }, ` ${sub}`) : null));
   }
 
   function stateOf(st) {
@@ -36,29 +63,26 @@
     return warn ? { cls: "warn", text: t("hosts.attention") } : { cls: "up", text: t("hosts.up") };
   }
 
-  function flags(st, isLocal) {
+  const note = (kind, text, title) => el("span", { class: `srv-note ${kind}`, title: title || "" },
+    icon(kind === "ok" ? "check" : kind === "err" ? "x" : kind === "warn" ? "alert" : "dot"), el("span", {}, text));
+
+  function notes(st, isLocal) {
     const s = st.summary || {};
     const out = [];
     const failed = s.services_failed || [];
-    out.push(failed.length
-      ? el("span", { class: "srv-flag bad", title: failed.join(", ") }, "⚠ ", t("hosts.failed_services", { n: failed.length }))
-      : el("span", { class: "srv-flag ok" }, "✓ ", t("hosts.services_ok")));
-    if (s.helper) out.push(s.helper.available
-      ? el("span", { class: "srv-flag ok" }, "✓ ", t("hosts.helper_ok"))
-      : el("span", { class: "srv-flag bad" }, "⚠ ", t("hosts.no_helper")));
-    if (!isLocal && st.probe) {   // 노드 점검 (Phase 12): sudo 가 되면 변경 가능, 아니면 조회 전용
+    out.push(failed.length ? note("warn", t("hosts.failed_services", { n: failed.length }), failed.join(", "))
+                           : note("ok", t("hosts.services_ok")));
+    if (s.helper) out.push(s.helper.available ? note("ok", t("hosts.helper_ok")) : note("warn", t("hosts.no_helper")));
+    if (!isLocal && st.probe) {   // 노드 점검 (Phase 12): sudo 가 되면 변경 가능 (조회 전용은 이름 옆 칩)
       const p = st.probe;
-      out.push(p.sudo
-        ? el("span", { class: "srv-flag ok", title: `${p.user} · sudo -n /usr/bin/python3` }, "✓ ", t("hosts.writable"))
-        : el("span", { class: "srv-flag warn", title: t("hosts.read_only_why", { user: p.user }) }, "🔒 ", t("hosts.read_only")));
-      if (!p.journal) out.push(el("span", { class: "srv-flag warn", title: t("hosts.no_journal_why") }, "⚠ ", t("hosts.no_journal")));
-      out.push(el("span", { class: "srv-flag", title: p.os || "" }, `python ${p.python}`));
+      if (p.sudo) out.push(note("ok", t("hosts.writable"), `${p.user} · sudo -n /usr/bin/python3`));
+      if (!p.journal) out.push(note("warn", t("hosts.no_journal"), t("hosts.no_journal_why")));
+      out.push(note("plain", `python ${p.python}`, p.os || ""));
     }
-    if (s.load) out.push(el("span", { class: "srv-flag" }, `${t("hosts.load")} ${s.load.map((x) => x.toFixed(2)).join(" ")}`));
     const hl = st.health || {};
     if (!isLocal && hl.last_error && hl.last_error.at > (hl.last_ok || 0) - 600) {   // 최근 10분 안의 실패 (Phase 11)
-      out.push(el("span", { class: "srv-flag warn", title: `${t(hl.last_error.code)} · rid=${hl.last_error.rid || "-"}` },
-        "⚠ ", t("hosts.recent_error", { time: new Date(hl.last_error.at * 1000).toLocaleTimeString() })));
+      out.push(note("warn", t("hosts.recent_error", { time: new Date(hl.last_error.at * 1000).toLocaleTimeString() }),
+        `${t(hl.last_error.code)} · rid=${hl.last_error.rid || "-"}`));
     }
     return out;
   }
@@ -67,7 +91,7 @@
     if (isLocal) return null;
     const d = el("details", { class: "srv-menu" });
     d.addEventListener("click", (e) => e.stopPropagation());
-    d.append(el("summary", { class: "btn small-btn", "aria-label": t("hosts.menu"), title: t("hosts.menu") }, "⋯"),
+    d.append(el("summary", { class: "srv-menu-btn", "aria-label": t("hosts.menu"), title: t("hosts.menu") }, icon("more")),
       el("div", { class: "menu-panel" },
         el("div", { class: "small" }, el("span", { class: "muted" }, t("hosts.col.address")), el("div", { class: "mono" }, `${h.user}@${h.host}:${h.port}`)),
         el("div", { class: "small" }, el("span", { class: "muted" }, t("hosts.fingerprint")), el("div", { class: "mono" }, h.fingerprint)),
@@ -85,36 +109,51 @@
     const box = rows.get(h.name).box;
     const state = stateOf(st);
     const s = (st && st.summary) || {};
+    const up = st && st.reachable;
     const current = S.current === h.name;
     box.className = `srv-row ${state.cls}${current ? " current" : ""}`;
     box.setAttribute("aria-disabled", st && !st.reachable ? "true" : "false");
-    box.title = st && st.reachable ? t("hosts.open_title", { name: h.name }) : "";
+    box.title = up ? t("hosts.open_title", { name: h.name }) : "";
+
+    const status = el("div", { class: "srv-state" },
+      el("div", { class: "srv-state-line" }, el("span", { class: "srv-dot", "aria-hidden": "true" }), el("b", {}, state.text)),
+      st ? el("span", { class: "srv-ms" }, st.ms != null && up ? t("hosts.response", { ms: st.ms }) : up ? "" : t("hosts.no_response")) : null);
+
+    const probe = !isLocal && st && st.probe;
+    const sys = up ? [s.hostname, s.os, s.cpus ? `${s.cpus} CPU` : null].filter(Boolean).join(" · ") : isLocal ? "" : `${h.host}:${h.port}`;
     const ident = el("div", { class: "srv-ident" },
-      el("div", { class: "srv-name" }, el("b", {}, h.name),
-        isLocal ? el("span", { class: "chip" }, t("hosts.central")) : null,
-        current ? el("span", { class: "chip primary" }, t("hosts.current")) : null),
-      st && st.reachable
-        ? el("div", { class: "small" }, el("span", {}, s.hostname || ""), " · ", el("span", { class: "muted" }, s.os || ""))
-        : el("div", { class: "small mono muted" }, isLocal ? "" : `${h.host}:${h.port}`),
-      st && st.reachable && s.uptime != null ? el("div", { class: "muted small" }, t("hosts.uptime", { d: fmt.duration(s.uptime) })
-        + (s.cpus ? ` · ${s.cpus} CPU` : "")) : null,
-      h.note ? el("div", { class: "muted small" }, h.note) : null);
-    const status = el("div", { class: "srv-state" }, el("span", { class: "srv-dot", "aria-hidden": "true" }),
-      el("div", {}, el("b", {}, state.text), st && st.ms != null ? el("div", { class: "muted small" }, `${st.ms} ms`) : null));
-    let body;
-    if (!st) body = el("div", { class: "srv-body muted" }, t("common.loading"));
-    else if (!st.reachable) body = el("div", { class: "srv-body" }, el("div", { class: "error" }, t(st.code || "target.unreachable")),
-      st.legacy || st.code === "target.legacy_node" ? el("div", { class: "small" }, t("hosts.legacy_note")) : null,
-      st.error ? el("div", { class: "muted small mono srv-err" }, st.error) : null,
-      st.health && st.health.failures > 1 ? el("div", { class: "muted small" }, t("hosts.failures", { n: st.health.failures,
-        ok: st.health.last_ok ? new Date(st.health.last_ok * 1000).toLocaleString() : t("hosts.never") })) : null);
-    else if (st.summary_error) body = el("div", { class: "srv-body muted" }, st.summary_error);
-    else body = el("div", { class: "srv-body" },
-      el("div", { class: "srv-meters" }, meter("CPU", s.cpu, s.cpu_level), meter(t("hosts.mem"), s.memory, s.memory_level),
-        s.disk ? meter(t("hosts.disk"), s.disk.percent, s.disk.level, s.disk.mount) : null),
-      el("div", { class: "srv-flags" }, ...flags(st, isLocal)));
-    const go = st && st.reachable ? el("span", { class: "srv-go", "aria-hidden": "true" }, "›") : el("span", { class: "srv-go" });
-    box.replaceChildren(status, ident, body, el("div", { class: "srv-actions" }, menu(h, isLocal)), go);
+      el("span", { class: "srv-badge" }, icon("server")),
+      el("div", { class: "srv-ident-body" },
+        el("div", { class: "srv-name" }, el("b", {}, h.name),
+          isLocal ? el("span", { class: "srv-chip central" }, t("hosts.central")) : null,
+          current ? el("span", { class: "srv-chip" }, t("hosts.current")) : null,
+          probe && !probe.sudo ? el("span", { class: "srv-chip ro", title: t("hosts.read_only_why", { user: probe.user }) },
+            icon("lock"), t("hosts.read_only")) : null),
+        sys ? el("span", { class: `srv-host${up ? "" : " mono"}`, title: sys }, sys) : null,
+        h.note ? el("span", { class: "srv-host muted" }, h.note) : null));
+
+    const uptime = el("div", { class: "srv-uptime" },
+      el("span", { class: "srv-uptime-line" }, icon("clock"),
+        el("span", {}, up && s.uptime != null ? t("hosts.uptime", { d: fmt.duration(s.uptime) }) : t("hosts.no_uptime"))),
+      up && s.load ? el("span", { class: "srv-load" }, `${t("hosts.load")} ${s.load.map((x) => x.toFixed(2)).join(" ")}`) : null);
+
+    const live = up && !st.summary_error;
+    const meters = [meter("cpu", "CPU", live ? s.cpu : null, s.cpu_level),
+      meter("mem", t("hosts.mem"), live ? s.memory : null, s.memory_level),
+      meter("disk", t("hosts.disk"), live && s.disk ? s.disk.percent : null, s.disk && s.disk.level, live && s.disk && s.disk.mount !== "/" ? s.disk.mount : null)];
+
+    let info;
+    if (!st) info = [note("plain", t("common.loading"))];
+    else if (!st.reachable) info = [note("err", t(st.code || "target.unreachable")),
+      st.legacy || st.code === "target.legacy_node" ? el("span", { class: "srv-note" }, t("hosts.legacy_note")) : null,
+      st.error ? el("span", { class: "srv-note mono srv-err", title: st.error }, st.error) : null,
+      st.health && st.health.failures > 1 ? el("span", { class: "srv-note" }, t("hosts.failures", { n: st.health.failures,
+        ok: st.health.last_ok ? new Date(st.health.last_ok * 1000).toLocaleString() : t("hosts.never") })) : null];
+    else if (st.summary_error) info = [note("warn", st.summary_error)];
+    else info = notes(st, isLocal);
+
+    box.replaceChildren(status, ident, uptime, ...meters, el("div", { class: "srv-notes" }, ...info),
+      el("div", { class: "srv-end" }, menu(h, isLocal), up ? el("span", { class: "srv-go" }, icon("next")) : null));
   }
 
   function ensureRow(h) {
@@ -141,11 +180,7 @@
     const list = [{ name: "local" }, ...S.hosts];
     for (const k of [...rows.keys()]) if (!list.some((h) => h.name === k)) rows.delete(k);
     list.forEach((h) => { ensureRow(h); rows.get(h.name).h = h; render(h, null); });
-    const add = el("button", { type: "button", class: "srv-row srv-add" },
-      el("span", { class: "srv-plus", "aria-hidden": "true" }, "＋"),
-      el("div", {}, el("b", {}, t("hosts.add")), el("div", { class: "muted small" }, t("hosts.add_row_note"))));
-    add.addEventListener("click", () => register().catch(showError));
-    $("#srv-list").replaceChildren(...list.map((h) => rows.get(h.name).box), add);
+    $("#srv-list").replaceChildren(...list.map((h) => rows.get(h.name).box));
     const kp = S.key_problems || [];   // 중앙 키 점검 (Phase 11): 문제가 있으면 노드에 접속하지 않는다
     $("#key-alert").classList.toggle("hidden", !kp.length);
     $("#key-alert").replaceChildren(el("b", {}, t("target.key_insecure")),
@@ -243,6 +278,6 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshStatus().catch(showError); schedule(); });
   document.addEventListener("lac:settings", schedule);
   $("#refresh").addEventListener("click", () => load().catch(showError));
-  $("#add-top").addEventListener("click", () => register().catch(showError));   // 위쪽 버튼 (목록 맨 아래 줄과 같은 동작)
+  $("#add-top").addEventListener("click", () => register().catch(showError));
   load().then(schedule).catch(showError);
 })();

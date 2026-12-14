@@ -14,8 +14,14 @@
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <header class="topbar">
+    {% if current_user %}
+    <button type="button" class="top-icon-btn nav-open" id="nav-open" aria-controls="sidebar" aria-expanded="false"
+            aria-label="{{ t('nav.open') }}" title="{{ t('nav.open') }}">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="7" x2="20" y2="7"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="17" x2="20" y2="17"></line></svg>
+    </button>
+    {% endif %}
     <a class="brand" href="/">
-      <span class="logo" aria-hidden="true">LAC</span>
+      <span class="logo" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><line x1="5" y1="7" x2="19" y2="7"></line><line x1="5" y1="12" x2="15" y2="12"></line><line x1="5" y1="17" x2="11" y2="17"></line></svg></span>
       <span class="brand-text"><b>{{ t('app.name') }}</b><small>{{ t('app.tagline') }}</small></span>
     </a>
     {% if current_user %}
@@ -29,9 +35,13 @@
     {% endif %}
     <div class="top-actions">
       {% if current_user %}
+      <button type="button" class="btn top-icon-btn gs-open" id="gs-open" aria-controls="gs-form" aria-expanded="false"
+              aria-label="{{ t('search.open') }}" title="{{ t('search.open') }}">
+        <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-search"></use></svg></button>
       <div class="host-switch{% if lac_host != 'local' %} remote{% endif %}">
         {% if lac_hosts %}
         <label for="host-select" class="sr-only">{{ t('hosts.switch_label') }}</label>
+        <span class="host-dot" aria-hidden="true"></span>
         <select id="host-select" title="{{ t('hosts.switch_label') }}">
           <option value="local"{% if lac_host == 'local' %} selected{% endif %}>local · {{ t('hosts.this_server') }}</option>
           {% for h in lac_hosts %}<option value="{{ h }}"{% if h == lac_host %} selected{% endif %}>{{ h }}</option>{% endfor %}
@@ -94,46 +104,65 @@
     </div>
   </header>
 
+  <div class="notice-stack">
+    {% if current_user and lac_channel == 'tailscale' %}
+    <div class="notice-bar info remote-banner channel-banner" role="note"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-info"></use></svg><b>{{ t('remote.banner') }}</b>
+      <span>{{ t('remote.banner_note') }}</span></div>
+    {% endif %}
+    {% if current_user and lac_host != 'local' and request.endpoint != 'hosts.page' %}
+    <div class="notice-bar remote remote-banner" role="note"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-server"></use></svg><b>{{ t('hosts.remote_banner', name=lac_host) }}</b>
+      <span>{{ t('hosts.remote_banner_note' if lac_host_writable else 'hosts.remote_banner_read_only') }}</span></div>
+    {% endif %}
+  </div>
+
   <div class="layout{% if not current_user %} no-nav{% endif %}">
     {% if current_user %}
+    <div class="nav-backdrop" id="nav-backdrop" hidden></div>
     <nav class="sidebar" id="sidebar" aria-label="{{ t('nav.label') }}">
-      <button type="button" class="nav-toggle" id="nav-toggle" aria-controls="sidebar"
-              aria-expanded="{{ 'false' if nav_collapsed else 'true' }}"
-              data-collapse="{{ t('nav.collapse') }}" data-expand="{{ t('nav.expand') }}"
-              title="{{ t('nav.expand') if nav_collapsed else t('nav.collapse') }}"
-              aria-label="{{ t('nav.expand') if nav_collapsed else t('nav.collapse') }}">
-        <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-chevrons-left"></use></svg>
-      </button>
+      <div class="sidebar-top">
+        <span class="sidebar-label">{{ t('nav.menu') }}</span>
+        <span class="sidebar-drawer-title">{{ t('app.name') }}</span>
+        <button type="button" class="nav-toggle" id="nav-toggle" aria-controls="sidebar"
+                aria-expanded="{{ 'false' if nav_collapsed else 'true' }}"
+                data-collapse="{{ t('nav.collapse') }}" data-expand="{{ t('nav.expand') }}"
+                title="{{ t('nav.expand') if nav_collapsed else t('nav.collapse') }}"
+                aria-label="{{ t('nav.expand') if nav_collapsed else t('nav.collapse') }}">
+          <svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-chevrons-left"></use></svg>
+        </button>
+        <button type="button" class="nav-close" id="nav-close" aria-controls="sidebar" aria-label="{{ t('nav.close') }}" title="{{ t('nav.close') }}">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="6" y1="6" x2="18" y2="18"></line><line x1="18" y1="6" x2="6" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="nav-list">
+      {#- 메뉴 아이콘 색 묶음: 시스템 하늘 · 계정 보라 · 네트워크·보안 산호 · 파일·저장 청록 · 도구 회청 -#}
+      {%- set nav_groups = {'dashboard': 'sys', 'processes': 'sys', 'services': 'sys', 'logs': 'sys',
+                            'users': 'acct', 'groups': 'acct',
+                            'network': 'sec', 'firewall': 'sec', 'encryption': 'sec', 'integrity': 'sec',
+                            'permissions': 'file', 'storage': 'file', 'compression': 'file', 'backup': 'file'} %}
       {% set home_label = t('hosts.home_title') %}
       <a href="{{ url_for('hosts.page') }}" class="nav-item nav-home{% if request.endpoint == 'hosts.page' %} active{% endif %}" title="{{ home_label }}"
          {% if request.endpoint == 'hosts.page' %}aria-current="page"{% endif %}>
-        <span class="nav-label"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-server"></use></svg><span class="nav-text">{{ home_label }}</span></span>
+        <span class="nav-label"><span class="nav-ic g-home"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-server"></use></svg></span><span class="nav-text">{{ home_label }}</span></span>
       </a>
       {% for m in modules %}
       {%- set label = t('module.' ~ m.id ~ '.name') %}
       <a href="{{ m.path }}" class="nav-item{% if m.id == active_module %} active{% endif %}" title="{{ label }}"
          {% if m.id == active_module %}aria-current="page"{% endif %}>
-        <span class="nav-label"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-{{ m.icon }}"></use></svg><span class="nav-text">{{ label }}</span></span>
+        <span class="nav-label"><span class="nav-ic g-{{ nav_groups.get(m.id, 'tool') }}"><svg class="icon" aria-hidden="true"><use href="{{ url_for('static', filename='icons.svg') }}#i-{{ m.icon }}"></use></svg></span><span class="nav-text">{{ label }}</span></span>
         {% if m.status == 'planned' %}<span class="pill planned">{{ t('status.planned_short') }}</span>{% endif %}
       </a>
       {% endfor %}
+      </div>
+      <div class="sidebar-foot"><span class="ver-full">{{ t('app.name') }} · </span>v{{ version }}</div>
     </nav>
     {% endif %}
     <main>
-      {% if current_user and lac_channel == 'tailscale' %}
-      <div class="remote-banner channel-banner" role="note"><b>{{ t('remote.banner') }}</b>
-        <span>{{ t('remote.banner_note') }}</span></div>
-      {% endif %}
-      {% if current_user and lac_host != 'local' and request.endpoint != 'hosts.page' %}
-      <div class="remote-banner" role="note"><b>{{ t('hosts.remote_banner', name=lac_host) }}</b>
-        <span>{{ t('hosts.remote_banner_note' if lac_host_writable else 'hosts.remote_banner_read_only') }}</span></div>
-      {% endif %}
       {% block content %}{% endblock %}
       <p id="error" class="error hidden" role="alert"></p>
     </main>
   </div>
 
-  <footer class="footer muted">{{ t('app.name') }} · v{{ version }}</footer>
+  {% if not current_user %}<footer class="footer muted">{{ t('app.name') }} · v{{ version }}</footer>{% endif %}
 
   <script type="application/json" id="i18n-data">{{ catalog|tojson }}</script>
   <script src="{{ url_for('static', filename='js/common.js') }}"></script>

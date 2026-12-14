@@ -1,20 +1,27 @@
 {% extends "base.html" %}
 {% block title %}{{ t('hosts.home_title') }} · {{ t('app.name') }}{% endblock %}
 {% block content %}
-<div class="module-head"><h1>{{ t('hosts.home_title') }}</h1>
-  <span class="muted small" id="srv-updated"></span>
-  <button class="btn small-btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
-  <button class="btn small-btn primary" id="add-top" type="button">＋ {{ t('hosts.add') }}</button></div>
-<p class="lead">{{ t('hosts.home_lead') }}</p>
+<section class="card srv-panel">
+  <div class="srv-head">
+    <div class="srv-title"><h1>{{ t('hosts.home_title') }}</h1><span class="srv-updated" id="srv-updated"></span></div>
+    <div class="srv-head-actions">
+      <button class="btn srv-btn" id="refresh" type="button" title="{{ t('dashboard.refresh_now') }}" aria-label="{{ t('dashboard.refresh_now') }}">
+        <svg class="srv-ic" viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 4 20 10 14 10"></polyline><path d="M19.5 14a8 8 0 1 1-1.8-7.7L20 10"></path></svg>
+        <span class="srv-btn-text">{{ t('dashboard.refresh_now') }}</span></button>
+      <button class="btn srv-btn" id="add-top" type="button" title="{{ t('hosts.add') }}" aria-label="{{ t('hosts.add') }}">
+        <svg class="srv-ic" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+        <span class="srv-btn-text">{{ t('hosts.add') }}</span></button>
+    </div>
+  </div>
+  <p class="srv-lead">{{ t('hosts.home_lead') }}</p>
+  <div class="card notice key-alert hidden" id="key-alert" role="alert"></div>
+  <div class="srv-list" id="srv-list" aria-live="polite"></div>
+</section>
 
-<div class="card notice key-alert hidden" id="key-alert" role="alert"></div>
-<div class="srv-list" id="srv-list" aria-live="polite"></div>
-
-<details class="card detail-box spaced" id="node-setup">
+<details class="srv-prep" id="node-setup">
   <summary>
-    <b>{{ t('hosts.node_setup') }}</b>
-    <span class="btn small-btn detail-toggle" aria-hidden="true">
-      <span class="when-closed">{{ t('notice.expand') }} ▾</span><span class="when-open">{{ t('notice.collapse') }} ▴</span></span>
+    <span>{{ t('hosts.node_setup') }}</span>
+    <svg class="srv-ic srv-chevron" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
   </summary>
   <p class="small">{{ t('hosts.agentless_note') }}</p>
   <ol class="steps">
