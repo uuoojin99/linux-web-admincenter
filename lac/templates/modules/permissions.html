@@ -2,39 +2,64 @@
 {% block content %}
 {% include "_module_header.html" %}
 
-<section class="card">
-  <form id="path-form" class="path-bar">
-    <button class="btn" type="button" id="up" title="{{ t('permissions.up') }}" aria-label="{{ t('permissions.up') }}">↑</button>
-    <input id="path" type="text" value="/home" aria-label="{{ t('permissions.path') }}" spellcheck="false" autocomplete="off">
-    <button class="btn primary" type="submit">{{ t('permissions.inspect') }}</button>
-  </form>
-  <nav class="crumbs" id="crumbs" aria-label="{{ t('picker.current') }}"></nav>
-  <p class="muted small hidden" id="via-root">{{ t('picker.via_root') }}</p>
-</section>
-
-<div class="panel-grid">
-  <section class="card">
-    <h2>{{ t('permissions.info') }}</h2>
-    <div id="info"></div>
-    <p id="actions"></p>
-    <p class="muted small" id="policy"></p>
+<div class="fx-layout">
+  {# 왼쪽: 탐색기 (경로 선택기와 같은 모양) #}
+  <section class="card fx-browser" aria-label="{{ t('files.browser') }}">
+    <form id="path-form" class="path-bar">
+      <button class="btn" type="button" id="up" title="{{ t('permissions.up') }}" aria-label="{{ t('permissions.up') }}">↑</button>
+      <input id="path" type="text" value="/home" aria-label="{{ t('permissions.path') }}" spellcheck="false" autocomplete="off">
+      <button class="btn primary" type="submit">{{ t('files.go') }}</button>
+    </form>
+    <nav class="crumbs" id="crumbs" aria-label="{{ t('picker.current') }}"></nav>
+    <div class="fx-tools">
+      <input type="search" id="fx-filter" placeholder="{{ t('files.filter') }}" aria-label="{{ t('files.filter') }}" autocomplete="off">
+      <select id="fx-sort" aria-label="{{ t('files.sort') }}">
+        <option value="name">{{ t('files.sort.name') }}</option>
+        <option value="size">{{ t('files.sort.size') }}</option>
+        <option value="mtime">{{ t('files.sort.mtime') }}</option>
+      </select>
+      <label class="small nowrap"><input type="checkbox" id="fx-hidden"> {{ t('files.show_hidden') }}</label>
+    </div>
+    <p class="muted small hidden" id="via-root">{{ t('picker.via_root') }}</p>
+    <p class="muted small hidden" id="list-note"></p>
+    <div class="table-wrap picker-list fx-list-wrap"><table aria-label="{{ t('permissions.children') }}">
+      <thead><tr><th>{{ t('permissions.col.name') }}</th><th class="num">{{ t('permissions.col.size') }}</th>
+        <th>{{ t('permissions.col.mtime') }}</th></tr></thead>
+      <tbody id="fx-list"></tbody>
+    </table></div>
   </section>
-  <section class="card">
-    <h2>ACL</h2>
-    <div id="acl"></div>
-    <p id="acl-actions"></p>
+
+  {# 오른쪽: 선택한 항목 #}
+  <section class="card fx-detail" id="fx-detail" aria-live="polite">
+    <div class="fx-head">
+      <div class="fx-title">
+        <b id="sel-name"></b>
+        <code class="small muted" id="sel-path"></code>
+      </div>
+    </div>
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true" data-tab="content">{{ t('files.tab.content') }}</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="perm">{{ t('files.tab.perm') }}</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="acl">ACL</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="detail">{{ t('files.tab.detail') }}</button>
+    </div>
+    <div class="fx-panel" data-panel="content">
+      <p class="muted small" id="content-note"></p>
+      <pre class="fx-content hidden" id="content-text"></pre>
+    </div>
+    <div class="fx-panel hidden" data-panel="perm">
+      <div id="info"></div>
+      <p id="actions"></p>
+      <p class="muted small" id="policy"></p>
+    </div>
+    <div class="fx-panel hidden" data-panel="acl">
+      <div id="acl"></div>
+      <p id="acl-actions"></p>
+    </div>
+    <div class="fx-panel hidden" data-panel="detail">
+      <div id="detail"></div>
+    </div>
   </section>
 </div>
-
-<section class="card spaced" id="children-card">
-  <h2>{{ t('permissions.children') }}</h2>
-  <p class="muted small hidden" id="list-note"></p>
-  <div class="table-wrap"><table>
-    <thead><tr><th>{{ t('permissions.col.name') }}</th><th>{{ t('permissions.col.perm') }}</th><th>{{ t('permissions.col.octal') }}</th>
-      <th>{{ t('permissions.col.owner') }}</th><th>{{ t('permissions.col.group') }}</th><th class="num">{{ t('permissions.col.size') }}</th>
-      <th>{{ t('permissions.col.mtime') }}</th></tr></thead>
-    <tbody id="children"></tbody>
-  </table></div>
-</section>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/permissions.js') }}"></script>{% endblock %}

@@ -188,13 +188,13 @@
     "시스템 그룹(GID 1000 미만)은 구성원 변경만 가능, 사용자의 기본 그룹은 삭제 불가",
     "LAC 실행 계정을 sudo·adm 그룹에서 빼는 것은 막혀 있음"
   ],
-  "module.permissions.desc": "파일과 디렉터리의 권한·소유자·ACL 을 관리합니다",
+  "module.permissions.desc": "파일과 폴더를 탐색하고 내용·권한·소유자·ACL 을 관리합니다",
   "module.permissions.features": [
-    "파일 및 디렉터리 권한 조회",
-    "chmod 권한 변경",
-    "chown 소유자 변경",
-    "chgrp 그룹 변경",
-    "ACL 권한 조회 및 관리"
+    "파일·폴더 탐색 (숨김 파일, 정렬, 이름 검색)",
+    "파일 내용 보기",
+    "chmod·chown·chgrp",
+    "ACL 조회 및 관리",
+    "파일 상세 정보"
   ],
   "module.network.desc": "네트워크 인터페이스, 주소, 라우팅, DNS 를 관리합니다",
   "module.network.features": [
@@ -663,15 +663,18 @@
   "permissions.acl.mask_no_name": "mask 는 이름을 비워 두어야 합니다.",
   "permissions.acl.unknown_name": "존재하지 않는 사용자 또는 그룹입니다.",
   "module.permissions.implemented": [
-    "경로 탐색, 권한(기호·8진수)·소유자·그룹·크기·수정 시각 조회",
+    "왼쪽 탐색기(경로 입력·경로 단계·폴더 이동, 숨김 파일·정렬·이름 검색), 오른쪽 내용·권한·ACL·상세 탭",
+    "텍스트 파일 내용 보기 (UTF-8, 1 MiB 까지)",
     "chmod(체크박스/8진수), chown, chgrp, 하위 항목 전체(-R) 적용",
-    "ACL 조회(getfacl), 항목 추가·변경·삭제, default ACL, 전체 제거"
+    "ACL 조회(getfacl), 항목 추가·변경·삭제, default ACL, 전체 제거",
+    "상세: 형식(MIME), 크기, 수정·접근·변경 시각, inode, 하드 링크 수"
   ],
   "module.permissions.limits": [
     "변경은 root helper 설치 후 동작",
     "/usr, /boot, /etc/shadow, /etc/sudoers 등 시스템 보호 경로와 /, /etc, /home 같은 최상위 디렉터리 자체는 변경 불가",
     "재귀 변경은 /home, /srv, /opt, /var/www, /tmp, /mnt, /media 아래에서만, setuid/setgid 설정 불가",
-    "조회는 LAC 실행 계정이 읽을 수 있는 경로만 가능"
+    "비밀번호 해시(/etc/shadow), 개인 키, LAC 자체 데이터는 내용을 보여 주지 않음",
+    "LAC 실행 계정이 읽을 수 없는 파일은 helper 로 읽고 감사 기록을 남김"
   ],
   "module.network.implemented": [
     "인터페이스 목록, 상태, MAC·MTU, IPv4/IPv6 주소와 서브넷",
@@ -1813,7 +1816,7 @@
   "module.dashboard.name": "대시보드",
   "module.users.name": "사용자",
   "module.groups.name": "그룹",
-  "module.permissions.name": "권한",
+  "module.permissions.name": "파일 및 권한",
   "module.network.name": "네트워크",
   "module.firewall.name": "방화벽",
   "module.processes.name": "프로세스",
@@ -2045,5 +2048,33 @@
   "auth.stepup_required": "외부 접속에서 변경하려면 OTP 를 다시 입력해야 합니다.",
   "auth.stepup_no_totp": "2단계 인증을 등록하지 않은 계정입니다.",
   "remote.blocked": "이 작업은 외부 접속(Tailscale)에서 할 수 없습니다 (IP·DNS 변경, 인터페이스 끄기, 방화벽 끄기, 전체 업그레이드). 실수하면 접속이 끊겨 되돌릴 수 없기 때문입니다. 서버 안이나 SSH 터널로 접속해서 하세요.",
-  "sessions.self": "지금 쓰는 기기는 로그아웃 버튼으로 나가세요."
+  "sessions.self": "지금 쓰는 기기는 로그아웃 버튼으로 나가세요.",
+  "files.browser": "파일 탐색기",
+  "files.go": "이동",
+  "files.filter": "이 폴더에서 이름 검색",
+  "files.sort": "정렬",
+  "files.sort.name": "이름순",
+  "files.sort.size": "크기순",
+  "files.sort.mtime": "최근 수정순",
+  "files.show_hidden": "숨김 파일",
+  "files.tab.content": "내용",
+  "files.tab.perm": "권한",
+  "files.tab.detail": "상세",
+  "files.empty": "표시할 항목이 없습니다.",
+  "files.mime": "파일 형식",
+  "files.items": "항목 수",
+  "files.items_n": "{n}개",
+  "files.atime": "마지막 접근",
+  "files.ctime": "속성 변경 시각",
+  "files.nlink": "하드 링크 수",
+  "files.detail_limited": "LAC 실행 계정이 이 항목에 접근할 수 없어 일부 정보만 표시합니다.",
+  "files.content_dir": "폴더입니다. 왼쪽 목록에서 파일을 고르면 내용을 볼 수 있습니다.",
+  "files.content_info": "{lines}줄 · {size}",
+  "files.via_root": "root 권한으로 읽음 (감사 기록됨)",
+  "files.reason.not_file": "일반 파일이 아니라 내용을 표시하지 않습니다.",
+  "files.reason.too_large": "파일이 커서({size}) 내용을 표시하지 않습니다. 최대 {max} 까지 볼 수 있습니다.",
+  "files.reason.binary": "바이너리 파일이라 내용을 표시하지 않습니다 ({size}).",
+  "files.reason.not_utf8": "UTF-8 텍스트가 아니라 내용을 표시하지 않습니다 ({size}).",
+  "files.reason.denied": "보안상 이 파일의 내용은 표시하지 않습니다.",
+  "permissions.content_denied": "보안상 이 파일의 내용은 표시하지 않습니다 (비밀번호 해시·개인 키·LAC 데이터)."
 }

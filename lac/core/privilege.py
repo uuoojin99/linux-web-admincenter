@@ -46,6 +46,7 @@ PRIVILEGED_ACTIONS: dict[str, str] = {
     "disk.mount": "마운트", "disk.umount": "마운트 해제",
     "integrity.hash": "파일 해시 계산 (root 읽기 전용)", "integrity.tree": "디렉터리 해시 목록 (root 읽기 전용)",
     "fs.list": "디렉터리 목록 조회 (경로 선택기, root 읽기 전용 - 이름·권한·크기만)",
+    "fs.read": "파일 내용 보기 (root 읽기 전용, 1 MiB 까지, 비밀번호 해시·개인 키·LAC 데이터 제외)",
     "userjob.start": "압축·해제·GPG 를 대상 경로의 주인 계정(일반 사용자)으로 실행 (systemd 작업, 소유자가 모두 같아야 함)",
     "userjob.list": "압축 파일 내용 목록을 주인 계정(일반 사용자)으로 조회 (읽기 전용)",
     "crypt.status": "LUKS 볼륨 정보 조회 (luksDump)", "crypt.open": "LUKS 볼륨 열기", "crypt.close": "LUKS 볼륨 닫기",

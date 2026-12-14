@@ -24,6 +24,7 @@ ALLOWED_COMMANDS: dict[str, tuple[str, ...]] = {
     "ss": ("/usr/bin/ss", "/bin/ss", "/usr/sbin/ss"),      # Processes: 포트·연결 (조회)
     "journalctl": ("/usr/bin/journalctl", "/bin/journalctl"),  # Logs, Services (조회)
     "getfacl": ("/usr/bin/getfacl",),                     # Permissions: ACL (조회)
+    "file": ("/usr/bin/file",),                           # 파일 및 권한: 파일 형식(MIME) (조회)
     "resolvectl": ("/usr/bin/resolvectl",),               # Network: DNS (조회)
     "nmcli": ("/usr/bin/nmcli",),                         # Network: 연결 정보 (조회)
     "apt-cache": ("/usr/bin/apt-cache",),                 # Packages: 검색·정보 (조회)

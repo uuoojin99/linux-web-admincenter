@@ -41,6 +41,7 @@ READS: dict[str, tuple[str, str]] = {
     "packages.jobs": ("lac.modules.packages.service", "jobs"),
     "packages.job_detail": ("lac.modules.packages.service", "job_detail"),
     "permissions.inspect": ("lac.modules.permissions.service", "inspect"),
+    "permissions.content": ("lac.modules.permissions.service", "content"),
     "processes.list": ("lac.modules.processes.service", "list_processes"),
     "processes.detail": ("lac.modules.processes.service", "process_detail"),
     "processes.sockets": ("lac.modules.processes.service", "sockets"),

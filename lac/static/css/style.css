@@ -512,3 +512,32 @@ ol.steps pre { white-space: pre-wrap; word-break: break-all; margin: .35rem 0; }
 @media (max-width: 380px) {
   .brand-text { display: none; }
 }
+
+/* ---- 파일 및 권한: 왼쪽 탐색기 + 오른쪽 선택 항목 ---- */
+.fx-layout { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.fx-layout > .card { margin: 0; min-width: 0; }
+.fx-browser { position: sticky; top: .75rem; }
+.fx-browser .path-bar { flex-wrap: nowrap; }
+.fx-browser .path-bar input { min-width: 0; }
+.fx-detail dl.kv dd { min-width: 0; overflow-wrap: anywhere; }
+.fx-tools { display: flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; margin: .5rem 0; }
+.fx-tools input[type=search] { flex: 1 1 10rem; min-width: 0; }
+.fx-list-wrap { max-height: calc(100vh - 19rem); min-height: 12rem; }
+.fx-name { overflow-wrap: anywhere; }
+.fx-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; flex-wrap: wrap; }
+.fx-title { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.fx-title b { font-size: 1.05rem; overflow-wrap: anywhere; }
+.fx-title code { overflow-wrap: anywhere; }
+.fx-detail .tabs { margin-top: .75rem; }
+.fx-panel { padding-top: .75rem; }
+.fx-content { max-height: 65vh; overflow: auto; white-space: pre; tab-size: 4; font-size: .85rem; line-height: 1.45;
+              border: 1px solid var(--border); padding: .6rem .75rem; margin: 0; }
+@media (max-width: 900px) {
+  .fx-layout { grid-template-columns: minmax(0, 1fr); }
+  .fx-browser { position: static; }
+  .fx-list-wrap { max-height: 50vh; min-height: 0; }
+  .fx-content { max-height: 60vh; }
+}
+@media (max-width: 480px) {   /* 좁은 휴대폰: 이름이 잘리지 않게 수정 시각 열은 빼고, 상세 탭에서 본다 */
+  .fx-list-wrap th:nth-child(3), .fx-list-wrap td:nth-child(3) { display: none; }
+}

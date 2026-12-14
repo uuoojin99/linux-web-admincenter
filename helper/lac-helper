@@ -30,6 +30,7 @@ plan_<action>(params) 는 검증 후 실행 계획(Step 목록)만 만든다. �
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -1310,6 +1311,86 @@ def plan_fs_list(p: dict) -> list[Step]:
     return [Step(["list", path], func=run)]
 
 
+# ================================================================ 파일 내용 보기 (파일 및 권한 화면, 읽기 전용)
+# 웹(LAC 계정)도 같은 함수(content_denied·read_content)를 써서, LAC 계정이 읽을 수 있는 파일도 같은 규칙을 받는다.
+CONTENT_MAX = 1024 * 1024          # 1 MiB 넘는 파일은 내용을 보여 주지 않음 (편집 한도와 같음)
+CONTENT_DENY_EXACT = ("/etc/shadow", "/etc/gshadow", "/etc/shadow-", "/etc/gshadow-", "/etc/security/opasswd")
+# 비밀번호 해시·개인 키·LAC 자체 데이터(관리자 비밀번호·OTP 비밀값·세션)는 화면에 보여 주지 않는다
+CONTENT_DENY_PREFIXES = READ_DENY + ("/root/.ssh", "/var/lib/lac", "/etc/lac", "/usr/local/libexec/lac")
+CONTENT_DENY_PARTS = ("/.gnupg/", "/.config/lac/")
+PRIVATE_KEY_RE = re.compile(r"^(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|ssh_host_.+_key|.+\.(pem|key))$")
+
+
+def content_denied(real: str) -> bool:
+    return (real in CONTENT_DENY_EXACT or any(_under(real, d) for d in CONTENT_DENY_PREFIXES)
+            or any(part in real + "/" for part in CONTENT_DENY_PARTS)
+            or bool(PRIVATE_KEY_RE.match(os.path.basename(real))))
+
+
+def _stat_extra(st: os.stat_result) -> dict:
+    return {"atime": int(st.st_atime), "ctime": int(st.st_ctime), "mtime": int(st.st_mtime),
+            "inode": st.st_ino, "nlink": st.st_nlink, "size": st.st_size}
+
+
+def read_content(real: str) -> dict:
+    """정규 파일 하나를 읽는다 (1 MiB 까지). text 는 UTF-8 텍스트일 때만, 아니면 reason.
+
+    reason: not_file · too_large · binary · not_utf8 · denied
+    realpath 와 실제로 연 파일이 다르면(검사와 열기 사이에 경로가 바뀜) 거부한다.
+    sha256 은 편집 저장 때 '그사이 바뀌었는지' 확인에 쓴다.
+    """
+    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        opened = os.readlink(f"/proc/self/fd/{fd}")
+        if opened != real or content_denied(opened):
+            return {"text": None, "reason": "denied", "size": None, "sha256": None}
+        st = os.fstat(fd)
+        out = {"text": None, "reason": None, "size": st.st_size, "sha256": None, "stat": _stat_extra(st)}
+        if not stat.S_ISREG(st.st_mode):
+            out["reason"] = "not_file"
+            return out
+        if st.st_size > CONTENT_MAX:
+            out["reason"] = "too_large"
+            return out
+        chunks, total = [], 0
+        while total <= CONTENT_MAX:
+            b = os.read(fd, 65536)
+            if not b:
+                break
+            chunks.append(b)
+            total += len(b)
+        data = b"".join(chunks)
+    finally:
+        os.close(fd)
+    if len(data) > CONTENT_MAX:
+        out["reason"] = "too_large"
+        return out
+    out["size"] = len(data)
+    out["sha256"] = hashlib.sha256(data).hexdigest()
+    if b"\x00" in data[:8192]:
+        out["reason"] = "binary"
+        return out
+    try:
+        out["text"] = data.decode("utf-8")
+    except UnicodeDecodeError:
+        out["reason"] = "not_utf8"
+    return out
+
+
+def plan_fs_read(p: dict) -> list[Step]:
+    """파일 내용 보기 (LAC 계정이 읽을 수 없는 파일). 비밀 파일(CONTENT_DENY)은 거부."""
+    raw = p.get("path")
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", "path must be absolute")
+    path = os.path.normpath(raw)
+    real = os.path.realpath(path)
+    if content_denied(real):
+        raise HelperError("helper.path_denied", real)
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", path)
+    return [Step(["read", path], func=lambda: read_content(real))]
+
+
 # ================================================================ 주인 계정 작업 (압축·해제·GPG)
 # LAC 실행 계정(lac)이 접근할 수 없는 사용자 파일을 '그 경로의 주인 계정'으로 처리한다.
 #   - 실행 계정은 요청에서 받지 않는다: helper 가 실제 경로(realpath)의 소유자를 확인해 정한다.
@@ -2036,7 +2117,7 @@ ACTIONS = {
     "cron.list": plan_cron_list, "cron.save": plan_cron_save,
     "disk.mount": plan_disk_mount, "disk.umount": plan_disk_umount,
     "integrity.hash": plan_integrity_hash, "integrity.tree": plan_integrity_tree,
-    "fs.list": plan_fs_list,
+    "fs.list": plan_fs_list, "fs.read": plan_fs_read,
     "userjob.start": plan_userjob_start,
     "userjob.list": plan_userjob_list,
     "crypt.status": plan_crypt_status, "crypt.open": plan_crypt_open, "crypt.close": plan_crypt_close,

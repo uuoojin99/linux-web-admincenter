@@ -188,13 +188,13 @@
     "System groups (GID < 1000) allow member changes only; a user's primary group cannot be deleted",
     "Removing the LAC account from sudo/adm is blocked"
   ],
-  "module.permissions.desc": "Manage file and directory permissions, owners and ACLs",
+  "module.permissions.desc": "Browse files and folders and manage their content, permissions, owners and ACLs",
   "module.permissions.features": [
-    "View file and directory permissions",
-    "Change mode with chmod",
-    "Change owner with chown",
-    "Change group with chgrp",
-    "View and manage ACLs"
+    "Browse files and folders (hidden files, sorting, name filter)",
+    "View file content",
+    "chmod, chown, chgrp",
+    "View and manage ACLs",
+    "File details"
   ],
   "module.network.desc": "Manage interfaces, addresses, routes and DNS",
   "module.network.features": [
@@ -663,15 +663,18 @@
   "permissions.acl.mask_no_name": "Leave the name empty for mask.",
   "permissions.acl.unknown_name": "Unknown user or group.",
   "module.permissions.implemented": [
-    "Browse paths; mode (symbolic/octal), owner, group, size, mtime",
+    "Left browser (path, breadcrumbs, folder navigation, hidden files, sorting, name filter); right content, permissions, ACL and details tabs",
+    "View text file content (UTF-8, up to 1 MiB)",
     "chmod (checkboxes/octal), chown, chgrp, recursive (-R)",
-    "ACL view (getfacl), add/modify/remove entries, default ACLs, remove all"
+    "ACL view (getfacl), add/change/remove entries, default ACL, clear all",
+    "Details: type (MIME), size, modify/access/change times, inode, hard link count"
   ],
   "module.permissions.limits": [
-    "Changes need the root helper",
-    "Protected system paths (/usr, /boot, /etc/shadow, /etc/sudoers, …) and top-level directories (/, /etc, /home, …) cannot be changed",
-    "Recursive changes only under /home, /srv, /opt, /var/www, /tmp, /mnt, /media; setuid/setgid refused",
-    "Viewing is limited to paths the LAC account can read"
+    "Changes require the root helper",
+    "Protected system paths (/usr, /boot, /etc/shadow, /etc/sudoers, ...) and top-level directories such as /, /etc, /home cannot be changed",
+    "Recursive changes only under /home, /srv, /opt, /var/www, /tmp, /mnt, /media; setuid/setgid cannot be set",
+    "Content of password hashes (/etc/shadow), private keys and LAC's own data is never shown",
+    "Files the LAC account cannot read are read through the helper and audited"
   ],
   "module.network.implemented": [
     "Interfaces, state, MAC/MTU, IPv4/IPv6 addresses and subnets",
@@ -1813,7 +1816,7 @@
   "module.dashboard.name": "Dashboard",
   "module.users.name": "Users",
   "module.groups.name": "Groups",
-  "module.permissions.name": "Permissions",
+  "module.permissions.name": "Files & Permissions",
   "module.network.name": "Network",
   "module.firewall.name": "Firewall",
   "module.processes.name": "Processes",
@@ -2045,5 +2048,33 @@
   "auth.stepup_required": "Changes over remote access require re-entering your OTP.",
   "auth.stepup_no_totp": "This account has no two-factor authentication.",
   "remote.blocked": "This action is not available over remote access (Tailscale): IP/DNS changes, bringing interfaces down, disabling the firewall, full upgrade. A mistake could cut you off with no way back. Connect from the server or an SSH tunnel instead.",
-  "sessions.self": "Use the Sign out button for this device."
+  "sessions.self": "Use the Sign out button for this device.",
+  "files.browser": "File browser",
+  "files.go": "Go",
+  "files.filter": "Filter this folder by name",
+  "files.sort": "Sort",
+  "files.sort.name": "Name",
+  "files.sort.size": "Size",
+  "files.sort.mtime": "Recently modified",
+  "files.show_hidden": "Hidden files",
+  "files.tab.content": "Content",
+  "files.tab.perm": "Permissions",
+  "files.tab.detail": "Details",
+  "files.empty": "Nothing to show.",
+  "files.mime": "File type",
+  "files.items": "Items",
+  "files.items_n": "{n}",
+  "files.atime": "Last accessed",
+  "files.ctime": "Status changed",
+  "files.nlink": "Hard links",
+  "files.detail_limited": "The LAC account cannot access this item, so only some details are shown.",
+  "files.content_dir": "This is a folder. Choose a file on the left to see its content.",
+  "files.content_info": "{lines} lines · {size}",
+  "files.via_root": "read with root privileges (audited)",
+  "files.reason.not_file": "Not a regular file, so its content is not shown.",
+  "files.reason.too_large": "The file is too large ({size}) to show. Up to {max} can be shown.",
+  "files.reason.binary": "Binary file; content is not shown ({size}).",
+  "files.reason.not_utf8": "Not UTF-8 text; content is not shown ({size}).",
+  "files.reason.denied": "For security, this file's content is not shown.",
+  "permissions.content_denied": "For security, this file's content is not shown (password hashes, private keys, LAC data)."
 }

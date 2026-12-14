@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from markupsafe import escape
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -187,7 +189,7 @@ class ModulesAndI18nTest(Base):
             r = self.c.get(m.path)
             self.assertEqual(r.status_code, 200, m.id)
             html = r.get_data(as_text=True)
-            self.assertIn(m.name, html)
+            self.assertIn(escape(m.name), html)
             if m.status == "planned":
                 self.assertIn(i18n.t("placeholder.title", lang="ko"), html)
 

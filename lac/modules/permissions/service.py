@@ -81,6 +81,7 @@ def inspect(raw: str) -> dict:
             raise PathError("permissions.no_access")
         via = "root"
     info["real"] = os.path.realpath(path)
+    info["detail"] = detail(path, info) if via == "lac" else None
     info["acl"] = acl(path)
     info["policy"] = policy(path)
     children, truncated, list_error = [], False, None
@@ -107,6 +108,55 @@ def inspect(raw: str) -> dict:
     info.update(children=children, truncated=truncated, list_error=list_error, via=via,
                 parent=os.path.dirname(path) if path != "/" else None)
     return info
+
+
+def mime(path: str) -> str | None:
+    res = runner.run("file", ["-b", "--mime-type", "--", path], check=False, timeout=5)
+    out = res.stdout.strip() if res.ok else ""
+    return out[:100] or None
+
+
+def detail(path: str, info: dict) -> dict | None:
+    """상세 탭: 접근·변경 시각, inode, 하드 링크 수, 파일 형식 (LAC 계정이 stat 할 수 있을 때)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    d = {"atime": int(st.st_atime), "ctime": int(st.st_ctime), "inode": st.st_ino, "nlink": st.st_nlink}
+    if info.get("type") == "file" and os.access(path, os.R_OK):
+        d["mime"] = mime(path)
+    return d
+
+
+def content(raw: str) -> dict:
+    """내용 탭: 텍스트 파일 내용 (1 MiB 까지, UTF-8). 규칙은 helper 와 같은 함수(content_denied·read_content).
+
+    LAC 계정이 읽을 수 있으면 직접, 아니면 helper fs.read. root 로 읽은 것은 라우트(중앙)가 감사 기록을 남긴다.
+    """
+    path = normalize(raw)
+    real = os.path.realpath(path)
+    h = helper_module()
+    if h.content_denied(real):
+        raise PathError("permissions.content_denied")
+    via = "lac"
+    try:
+        out = h.read_content(real)
+    except FileNotFoundError:
+        raise PathError("permissions.not_found") from None
+    except PermissionError:
+        res = ops.query("fs.read", {"path": path})   # helper 없음·거부 → None
+        if not res or not res.get("data"):
+            raise PathError("permissions.no_access") from None
+        out, via = res["data"], "root"
+    except OSError as exc:
+        if exc.errno == 40:   # ELOOP: 마지막이 링크 (realpath 뒤라 경합) → 거부
+            raise PathError("permissions.content_denied") from None
+        raise PathError("permissions.no_access") from None
+    if out.get("reason") == "denied":
+        raise PathError("permissions.content_denied")
+    out.pop("stat", None)
+    out.update(path=path, real=real, via=via, max=h.CONTENT_MAX)
+    return out
 
 
 def chmod(path: str, mode: str, recursive: bool) -> dict:

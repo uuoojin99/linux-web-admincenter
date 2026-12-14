@@ -3,6 +3,7 @@
 - 모든 웹 경로를 url_map 에서 자동으로 열거해 인증·CSRF·오류 처리를 확인한다 (새 경로도 자동 포함).
 - 로그인 잠금 파일 저장, journald 사본, 작업 이력 프로세스 간 병합, 웹/TUI 동일성, 배포 파일.
 """
+import html
 import json
 import os
 import re
@@ -274,7 +275,7 @@ class UiPrefsTest(Base):
         self.c.get("/lang/en")
         en = self.nav(self.c.get("/users").get_data(as_text=True))
         from lac.modules.registry import MODULES
-        self.assertEqual(en, ["Servers"] + [m.name for m in MODULES])
+        self.assertEqual([html.unescape(x) for x in en], ["Servers"] + [m.name for m in MODULES])
 
     def test_theme_and_nav_cookies_rendered_on_server(self):
         self.login()
