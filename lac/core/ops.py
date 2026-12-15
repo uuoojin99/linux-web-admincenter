@@ -24,8 +24,9 @@ def t(key: str, **kw):
 
 def perform(action: str, params: dict, *, target: str | None = None, interface: str | None = None,
             user: str | None = None, source: str | None = None, timeout: int = 90,
-            audit_params: dict | None = None) -> dict:
-    """audit_params: 감사 기록에 남길 값 (기본은 params). 파일 내용처럼 남기면 안 되는 값이 있을 때."""
+            audit_params: dict | None = None, judge=None) -> dict:
+    """audit_params: 감사 기록에 남길 값 (기본은 params). 파일 내용처럼 남기면 안 되는 값이 있을 때.
+    judge(res) → (result, message): helper 는 성공했지만 결과로 판단할 때 (예: 설정 검사 실패는 'failure')."""
     user, source = user or context.user(), source or context.source()
     logged = params if audit_params is None else audit_params
     interface = interface or context.interface()
@@ -44,8 +45,9 @@ def perform(action: str, params: dict, *, target: str | None = None, interface: 
         audit.record(action, result, user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
                      target=target, params=logged, message=f"{exc.code}: {exc.detail}"[:500])
         raise
-    audit.record(action, "success", user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
-                 target=target, params=logged,
+    result, message = judge(res) if judge else ("success", None)
+    audit.record(action, result, user=user, interface=interface, source=source, host=tgt.name, rid=rid(),
+                 target=target, params=logged, message=message,
                  command=[" ".join(c) for c in res.get("commands", [])])
     return res
 

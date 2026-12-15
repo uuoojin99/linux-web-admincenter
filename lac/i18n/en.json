@@ -2434,5 +2434,21 @@
   "tailnet.totp_off_pw_only": "Removes two-step verification and recovery codes for this account. Password-only remote sign-in is allowed, so this account will sign in from a phone with a password only. Enter your password and the current code (or a recovery code).",
   "admins.pw_only_on": "Remote sign-in: password only is allowed. Accounts without two-step verification can sign in from a phone (change it on the Remote access screen).",
   "admins.warn_remote_pw": "Password-only remote sign-in is allowed, so '{name}' will sign in from a phone with a password only.",
-  "tailnet.s1_lead_pw": "Password-only remote sign-in is allowed, so you can sign in from a phone without two-step verification. For better security, set it up (accounts with it also enter a code)."
+  "tailnet.s1_lead_pw": "Password-only remote sign-in is allowed, so you can sign in from a phone without two-step verification. For better security, set it up (accounts with it also enter a code).",
+  "helper.configtest_failed": "The configuration test failed, so nothing was run. Fix the configuration and try again.",
+  "services.no_configtest": "This service has no configuration test (only nginx, apache2 and php-fpm).",
+  "services.op.configtest": "Test config",
+  "services.op.reload_checked": "Test & reload",
+  "services.op.restart_checked": "Test & restart",
+  "services.confirm.checked": "The configuration is tested first; if it fails, the service is not restarted.",
+  "services.checked_done": "Configuration test passed · {op} done",
+  "services.check_blocked": "The configuration test failed, so '{op}' was not run. The service keeps running with the previous configuration.",
+  "services.check_title": "{unit} configuration test",
+  "services.check_ok": "Test passed",
+  "services.check_fail": "Test failed",
+  "files.check_title": "{unit} configuration test",
+  "files.check_output": "Test output",
+  "files.check_reload": "Reload {unit}",
+  "files.check_ok_note": "Press reload to apply the saved configuration.",
+  "files.check_fail_note": "The file was saved, but {unit} cannot be reloaded or restarted with this configuration. Fix it or restore a previous version."
 }

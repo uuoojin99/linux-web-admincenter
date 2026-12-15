@@ -79,7 +79,7 @@ window.LAC = (() => {
     if (!r.ok) {
       const msg = (body && body.error) || t("error.500");
       const err = new Error(body && body.detail ? `${msg} (${body.detail})` : msg);
-      err.status = r.status; err.code = body && body.code; err.stepup = body && body.stepup;
+      err.status = r.status; err.code = body && body.code; err.stepup = body && body.stepup; err.detail = body && body.detail;
       throw err;
     }
     return body;

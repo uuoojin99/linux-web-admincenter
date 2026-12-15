@@ -517,7 +517,36 @@
     EDITING = false;   // 저장한 내용 그대로 두고 읽기 전용으로 (곧 다시 읽어 옴)
     EDITOR.markSaved();
     EDITOR.setReadOnly(true);
+    const saved = CONTENT.path;
     await select(SEL.path, false);
+    configCheck(saved).catch(showError);
+  }
+
+  // nginx·apache2·php-fpm 설정 파일을 저장(또는 되돌림)한 뒤 자동 검사 (N1). 결과만 보여 주고 저장은 이미 끝난 상태
+  async function configCheck(path) {
+    const box = $("#content-check");
+    box.classList.add("hidden");
+    const r = await send("/api/services/configtest-for", "POST", { path });
+    if (!r.unit) return;
+    const res = r.result || {};
+    const unit = r.unit.replace(/\.service$/, "");
+    const reload = res.ok ? actionButton(t("files.check_reload", { unit }), async () => {
+      try {
+        const x = await send(`/api/services/${encodeURIComponent(r.unit)}/reload`, "POST", {});
+        toast(t("common.done"), "ok", (x.commands || []).map((c) => "# " + c).join("\n"));
+      } catch (err) {
+        toast(t("common.failed"), "fail", err.code === "helper.configtest_failed" ? err.detail : err.message);
+      }
+    }) : null;
+    const out = el("details", { open: res.ok ? null : "" }, el("summary", { class: "small" }, res.command || t("files.check_output")),
+      el("pre", { class: "log-pre" }, res.output || "-"));
+    box.replaceChildren(el("div", { class: "cfg-check-head" },
+      el("b", {}, t("files.check_title", { unit })),
+      el("span", { class: `chip ${res.ok ? "primary" : "danger"}` }, res.ok ? t("services.check_ok") : t("services.check_fail")),
+      reload, el("span", { class: "muted small" }, res.ok ? t("files.check_ok_note") : t("files.check_fail_note", { unit }))), out);
+    box.classList.toggle("warn", !res.ok);
+    box.dataset.path = path;
+    box.classList.remove("hidden");
   }
 
   async function showHistory(d) {
@@ -528,7 +557,7 @@
         dlg.close();
         if (!(await confirmSimple(t("files.restore_title"), t("files.restore_body", { path: d.path, time: fmtTime(x.time) }), t("files.restore"), true))) return;
         await act(send("/api/permissions/restore", "POST", { path: d.path, version: x.version, expected: CONTENT.sha256 }),
-          () => select(d.path, false));
+          async () => { await select(d.path, false); configCheck(d.path).catch(showError); });
       });
       return el("tr", {}, el("td", { class: "nowrap" }, fmtTime(x.time)), el("td", { class: "num" }, fmt.bytes(x.size || 0)),
         el("td", {}, x.user || ""), el("td", { class: "mono small" }, (x.sha256 || "").slice(0, 12)), el("td", {}, b));
@@ -549,6 +578,8 @@
 
   function show(d) {
     SEL = d;
+    const chk = $("#content-check");
+    if (chk.dataset.path !== d.path) chk.classList.add("hidden");   // 다른 파일로 가면 검사 결과 숨김
     renderHead(d); renderPerm(d); renderAcl(d); renderDetail(d);
     if (TAB === "content" || EDITING) loadContent(d);
     document.querySelectorAll("#fx-list tr.picker-row").forEach((tr) => {

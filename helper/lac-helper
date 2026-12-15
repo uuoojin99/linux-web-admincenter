@@ -638,12 +638,67 @@ def _unit_state(unit: str) -> dict:
     return dict(l.split("=", 1) for l in cp.stdout.splitlines() if "=" in l)
 
 
-def plan_svc_action(p: dict) -> list[Step]:
+# 설정 검사 (N1): 서비스 이름 → 고정된 검사 명령. 이 서비스들은 reload·restart 전에 검사하고 실패하면 실행하지 않는다
+# (틀린 설정으로 재시작하면 사이트가 내려간다). 표에 없는 서비스·명령은 받지 않는다.
+CONFIGTEST_FIXED = {
+    "nginx.service": ["/usr/sbin/nginx", "-t"],
+    "apache2.service": ["/usr/sbin/apachectl", "configtest"],
+}
+PHP_FPM_RE = re.compile(r"^php(\d{1,2}\.\d{1,2})-fpm\.service$")
+CONFIGTEST_OUT_MAX = 8000
+
+
+def configtest_argv(unit: str) -> list[str] | None:
+    """검사 명령 (지원하지 않는 서비스면 None). 실행 파일이 있는지는 실행 때 본다."""
+    if unit in CONFIGTEST_FIXED:
+        return list(CONFIGTEST_FIXED[unit])
+    m = PHP_FPM_RE.match(unit)
+    return [f"/usr/sbin/php-fpm{m.group(1)}", "-t"] if m else None
+
+
+def run_configtest(unit: str) -> dict:
+    """검사 실행. {"unit", "ok", "exit", "output"} (출력은 stderr+stdout, 뒤쪽 8000자)."""
+    argv = configtest_argv(unit)
+    if argv is None:
+        raise HelperError("helper.invalid", f"no config test for {unit}")
+    if not os.path.exists(argv[0]):
+        raise HelperError("helper.not_found", argv[0])
+    try:
+        cp = subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=60, env=ENV, check=False)
+    except subprocess.TimeoutExpired:
+        raise HelperError("helper.timeout", " ".join(argv))
+    out = ((cp.stderr or "") + (cp.stdout or "")).strip()
+    return {"unit": unit, "ok": cp.returncode == 0, "exit": cp.returncode, "output": out[-CONFIGTEST_OUT_MAX:],
+            "command": " ".join(argv)}
+
+
+def _svc_unit(p: dict) -> str:
     unit = _str(p, "unit", max_len=128)
     if not unit.endswith(".service"):
         unit += ".service"
     if not UNIT_RE.match(unit) or unit.endswith("@.service"):
         raise HelperError("helper.invalid", f"unit {unit}")
+    return unit
+
+
+def plan_svc_configtest(p: dict) -> list[Step]:
+    """설정 검사만 (바꾸는 것 없음). 실패해도 오류가 아니라 결과(ok=False)로 돌려준다."""
+    unit = _svc_unit(p)
+    argv = configtest_argv(unit)
+    if argv is None:
+        raise HelperError("helper.invalid", f"no config test for {unit}")
+    return [Step(argv, func=lambda: run_configtest(unit))]
+
+
+def _configtest_guard(unit: str) -> dict:
+    r = run_configtest(unit)
+    if not r["ok"]:
+        raise HelperError("helper.configtest_failed", r["output"][-1500:])
+    return r
+
+
+def plan_svc_action(p: dict) -> list[Step]:
+    unit = _svc_unit(p)
     op = p.get("op")
     if op not in ("start", "stop", "restart", "reload", "enable", "disable"):
         raise HelperError("helper.invalid", f"op {op}")
@@ -655,7 +710,12 @@ def plan_svc_action(p: dict) -> list[Step]:
     if op in ("enable", "disable") and st.get("UnitFileState") in ("static", "generated", "transient",
                                                                     "indirect", "alias"):
         raise HelperError("helper.invalid", f"{unit} is {st.get('UnitFileState')}")
-    return [Step([BIN["systemctl"], op, "--", unit])]
+    steps = []
+    argv = configtest_argv(unit)
+    if argv is not None and op in ("reload", "restart"):
+        steps.append(Step(argv, func=lambda: _configtest_guard(unit)))
+    steps.append(Step([BIN["systemctl"], op, "--", unit]))
+    return steps
 
 
 # ================================================================ 네트워크
@@ -2974,7 +3034,7 @@ ACTIONS = {
     "group.remove_member": plan_group_remove_member,
     "perm.chmod": plan_perm_chmod, "perm.chown": plan_perm_chown, "perm.acl": plan_perm_acl,
     "proc.kill": plan_proc_kill, "proc.sockets": plan_proc_sockets,
-    "svc.action": plan_svc_action,
+    "svc.action": plan_svc_action, "svc.configtest": plan_svc_configtest,
     "net.link": plan_net_link, "net.config": plan_net_config,
     "ufw.status": plan_ufw_status, "ufw.rule_add": plan_ufw_rule_add, "ufw.rule_delete": plan_ufw_rule_delete,
     "ufw.enable": plan_ufw_enable, "ufw.disable": plan_ufw_disable,

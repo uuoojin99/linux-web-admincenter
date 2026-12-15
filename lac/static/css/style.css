@@ -873,3 +873,14 @@ html.nav-collapsed .nav-item.active::before { left: -7px; }
 @media (max-width: 600px) { .tn-body { margin-left: 0; } .tn-codes { columns: 1; } }
 .tn-danger { border-color: color-mix(in srgb, var(--danger, #d1242f) 35%, var(--border)); }
 .tn-danger .tn-no { color: var(--danger, #d1242f); }
+
+/* 설정 검사 결과 (N1: 편집기 저장 뒤) */
+.cfg-check { margin: .4rem 0 .6rem; padding: .5rem .7rem; border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 6px; }
+.cfg-check.warn { border-left-color: var(--danger); }
+.cfg-check-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+.cfg-check-head .chip { margin: 0; }
+.cfg-check pre { max-height: 16rem; overflow: auto; margin: .4rem 0 0; }
+
+/* 서비스 목록: 설정 검사 서비스는 버튼이 많아 줄바꿈 (N1) */
+#svc-rows .actions-cell { white-space: normal; min-width: 15rem; }
+#svc-rows .actions-cell .btn { margin: 0 .2rem .25rem 0; }

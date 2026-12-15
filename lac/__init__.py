@@ -189,6 +189,7 @@ def _register_error_handlers(app: Flask) -> None:
     status_of = {"helper.invalid": 400, "helper.confirm_required": 400, "helper.not_found": 404,
                  "helper.exists": 409, "helper.in_use": 409, "helper.conflict": 409, "helper.busy": 409, "helper.failed": 500,
                  "helper.timeout": 504, "helper.unsupported": 400, "priv.bad_response": 500,
+                 "helper.configtest_failed": 409,
                  "helper.bad_secret": 400}
 
     @app.errorhandler(jobs.JobError)

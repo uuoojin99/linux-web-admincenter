@@ -48,7 +48,8 @@ REMOTE_MAX_AGE = 2 * 3600
 OTP_PENDING_SECONDS = 5 * 60           # 비밀번호 확인 뒤 OTP 를 입력할 수 있는 시간
 STEPUP_SECONDS = 5 * 60                 # 외부에서 OTP 를 입력한 뒤 변경할 수 있는 시간
 # 외부 입구에서 OTP 재입력 없이 받는 POST (변경이 아니거나 재입력 자체)
-REMOTE_EXEMPT_WRITES = {"auth.login", "auth.logout", "auth.stepup", "hosts.api_open", "hosts.api_select"}
+REMOTE_EXEMPT_WRITES = {"auth.login", "auth.logout", "auth.stepup", "hosts.api_open", "hosts.api_select",
+                        "services.api_configtest", "services.api_configtest_for"}   # 설정 검사는 바꾸는 것이 없음
 
 
 def remote_blocked() -> bool:

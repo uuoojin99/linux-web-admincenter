@@ -2434,5 +2434,21 @@
   "tailnet.totp_off_pw_only": "이 계정의 2단계 인증과 복구 코드를 지웁니다. 지금은 비밀번호만으로 외부 로그인이 허용되어 있어 휴대폰에서는 비밀번호만으로 로그인하게 됩니다. 비밀번호와 지금 인증 앱의 코드(또는 복구 코드)를 입력하세요.",
   "admins.pw_only_on": "외부 로그인: 비밀번호만으로 허용 중입니다. 2단계 인증이 없는 계정도 휴대폰에서 로그인할 수 있습니다 (외부 접속 화면에서 바꿈).",
   "admins.warn_remote_pw": "비밀번호만으로 외부 로그인이 허용되어 있어, '{name}' 은(는) 휴대폰에서도 비밀번호만으로 로그인하게 됩니다.",
-  "tailnet.s1_lead_pw": "지금은 비밀번호만으로 외부 로그인이 허용되어 있어 2단계 인증 없이도 휴대폰에서 로그인할 수 있습니다. 더 안전하게 쓰려면 등록하세요 (등록한 계정은 OTP 도 입력)."
+  "tailnet.s1_lead_pw": "지금은 비밀번호만으로 외부 로그인이 허용되어 있어 2단계 인증 없이도 휴대폰에서 로그인할 수 있습니다. 더 안전하게 쓰려면 등록하세요 (등록한 계정은 OTP 도 입력).",
+  "helper.configtest_failed": "설정 검사에 실패해 실행하지 않았습니다. 설정 파일을 고친 뒤 다시 하세요.",
+  "services.no_configtest": "이 서비스는 설정 검사를 지원하지 않습니다 (nginx·apache2·php-fpm 만).",
+  "services.op.configtest": "설정 검사",
+  "services.op.reload_checked": "검사 후 다시 읽기",
+  "services.op.restart_checked": "검사 후 재시작",
+  "services.confirm.checked": "먼저 설정을 검사하고, 실패하면 재시작하지 않습니다.",
+  "services.checked_done": "설정 검사 통과 · {op} 완료",
+  "services.check_blocked": "설정 검사에 실패해 '{op}'을(를) 하지 않았습니다. 서비스는 이전 설정으로 계속 돌고 있습니다.",
+  "services.check_title": "{unit} 설정 검사",
+  "services.check_ok": "검사 통과",
+  "services.check_fail": "검사 실패",
+  "files.check_title": "{unit} 설정 검사",
+  "files.check_output": "검사 출력",
+  "files.check_reload": "{unit} 다시 읽기",
+  "files.check_ok_note": "저장한 설정을 적용하려면 다시 읽기를 누르세요.",
+  "files.check_fail_note": "저장은 되었지만 이 설정으로는 {unit} 을(를) 다시 읽거나 재시작할 수 없습니다. 고치거나 이전 버전으로 되돌리세요."
 }

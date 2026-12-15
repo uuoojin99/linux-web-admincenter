@@ -1,6 +1,6 @@
 "use strict";
 (() => {
-  const { t, el, chip, getJSON, send, showError, actionButton, act, confirmSimple } = window.LAC;
+  const { t, el, chip, getJSON, send, showError, actionButton, act, confirmSimple, toast, form } = window.LAC;
   const $ = (s) => document.querySelector(s);
   const enc = encodeURIComponent;
   let SVCS = [];
@@ -13,16 +13,20 @@
   }
   const bootLabel = (fs) => fs ? t(`services.boot.${fs}`) : "-";
 
-  function buttons(s, after) {
+  // canReload: 상세 창에서만 앎 (systemctl show CanReload). 설정 검사 서비스(nginx 등)는 목록에서도 '검사 후 다시 읽기'
+  function buttons(s, after, canReload = false) {
     if (s.template || s.load === "not-found" || s.file_state === "masked") return [];
     const out = [];
     const running = s.active === "active" || s.active === "activating" || s.active === "reloading";
-    const op = (name, danger = false) => actionButton(t(`services.op.${name}`), () => control(s, name, after), {
+    const op = (name, danger = false) => actionButton(t(s.checkable && ["reload", "restart"].includes(name) ? `services.op.${name}_checked` : `services.op.${name}`),
+      () => control(s, name, after), {
       danger, title: s.protected && ["stop", "disable"].includes(name) ? t("services.protected") : "" });
+    if (s.checkable) out.push(actionButton(t("services.op.configtest"), () => configtest(s), { needsPriv: true }));
     if (!running) out.push(op("start"));
     if (running) {
       const b = op("stop", true);
       if (s.protected) { b.disabled = true; b.title = t("services.protected"); }
+      if (s.checkable || canReload) out.push(op("reload"));
       out.push(b, op("restart"));
     }
     if (s.file_state === "disabled") out.push(op("enable"));
@@ -63,8 +67,42 @@
 
   async function control(s, op, after) {
     const risky = ["stop", "restart", "disable"].includes(op);
-    if (risky && !(await confirmSimple(t(`services.op.${op}`) + ` · ${s.unit}`, t(`services.confirm.${op}`, { unit: s.unit }), t(`services.op.${op}`), op === "stop"))) return;
-    await act(send(`/api/services/${enc(s.unit)}/${op}`, "POST", {}), after);
+    const msg = t(`services.confirm.${op}`, { unit: s.unit }) + (s.checkable && op === "restart" ? " " + t("services.confirm.checked") : "");
+    if (risky && !(await confirmSimple(t(`services.op.${op}`) + ` · ${s.unit}`, msg, t(`services.op.${op}`), op === "stop"))) return;
+    if (!(s.checkable && ["reload", "restart"].includes(op))) {
+      await act(send(`/api/services/${enc(s.unit)}/${op}`, "POST", {}), after);
+      return;
+    }
+    // 설정 검사 서비스: helper 가 먼저 검사하고, 실패하면 실행하지 않는다 → 실패 내용을 창으로
+    try {
+      const r = await send(`/api/services/${enc(s.unit)}/${op}`, "POST", {});
+      toast(t("services.checked_done", { op: t(`services.op.${op}`) }), "ok", (r.commands || []).map((c) => "# " + c).join("\n"));
+      if (after) await after();
+    } catch (err) {
+      if (err.code !== "helper.configtest_failed") { toast(t("common.failed"), "fail", err.message); return; }
+      await showResult(s, { ok: false, output: err.detail || "" }, t("services.check_blocked", { op: t(`services.op.${op}`) }));
+    }
+  }
+
+  async function configtest(s) {
+    const r = await send(`/api/services/${enc(s.unit)}/configtest`, "POST", {});
+    await showResult(s, r.result);
+  }
+
+  // 검사 결과 창 (통과하면 '다시 읽기' 버튼, 실패하면 출력만)
+  async function showResult(s, res, lead = null) {
+    const intro = el("div", {},
+      lead ? el("p", { class: "warn-text" }, lead) : null,
+      el("p", {}, res.ok ? chip(t("services.check_ok"), "primary") : chip(t("services.check_fail"), "danger"),
+        res.command ? el("code", { class: "small" }, res.command) : null),
+      el("pre", { class: "log-pre" }, res.output || "-"));
+    const running = s.active === "active" || s.active === "reloading";
+    if (res.ok && running) {
+      const v = await form({ title: t("services.check_title", { unit: s.unit }), intro, fields: [], submit: t("services.op.reload_checked"), wide: true, server: true });
+      if (v) await control(s, "reload", null);
+    } else {
+      await form({ title: t("services.check_title", { unit: s.unit }), intro, fields: [], submit: t("common.close"), wide: true, server: false });
+    }
   }
 
   async function showDetail(unit) {
@@ -86,7 +124,7 @@
     const s = SVCS.find((x) => x.unit === unit) || { unit, active: p.ActiveState, sub: p.SubState, file_state: p.UnitFileState, protected: d.protected, load: p.LoadState };
     const reload = async () => { await load(); $("#detail").close(); await showDetail(unit); };
     $("#detail-body").replaceChildren(kv,
-      el("p", {}, buttons(s, reload)),
+      el("p", {}, buttons({ ...s, checkable: d.checkable }, reload, p.CanReload === "yes")),
       el("h3", {}, t("services.recent_logs"), " ", el("a", { href: `/logs?source=service&unit=${enc(unit)}` }, t("services.open_logs"))),
       el("pre", { class: "log-pre" }, d.logs.length ? d.logs.join("\n") : t("services.no_logs")));
     $("#detail").showModal();
