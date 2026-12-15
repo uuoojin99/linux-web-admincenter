@@ -43,7 +43,8 @@ def _remote_setting() -> int | None:
 
 
 def _remote_item() -> tuple:
-    """외부 접속 (Phase 13): 켜져 있으면 2단계 인증 계정이 있고 입구가 열려 있어야 한다."""
+    """외부 접속 (Phase 13): 켜져 있으면 2단계 인증 계정이 있고 입구가 열려 있어야 한다.
+    비밀번호만으로 외부 로그인 허용이 켜져 있으면 실패 대신 경고."""
     import socket
     from . import auth, totp
     rp = _remote_setting()
@@ -55,9 +56,14 @@ def _remote_item() -> tuple:
             listening = True
     except OSError:
         listening = False
+    pw_only = auth.password_only()
     detail = f"127.0.0.1:{rp} {'열림' if listening else '닫힘 (sudo lac restart)'} · 2단계 인증 계정: " \
-             f"{', '.join(names) or '없음 → 외부 로그인 불가 (sudo lac totp <이름>)'}"
-    return _item(bool(names) and listening, "remote", detail)
+             f"{', '.join(names) or ('없음' if pw_only else '없음 → 외부 로그인 불가 (sudo lac totp <이름>)')}"
+    if pw_only:
+        detail += " · 외부 로그인: 비밀번호만 허용 (2단계 인증 없는 계정도)"
+    if not listening:
+        return _item(False, "remote", detail)
+    return _item(True if names and not pw_only else None if pw_only else False, "remote", detail)
 
 
 def check(*, port: int | None = None, api: bool = True) -> list[tuple]:

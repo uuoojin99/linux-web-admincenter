@@ -67,7 +67,7 @@ def listing() -> dict:
         rows.append({"name": name, "me": name == me, "created": e.get("created"), "updated": e.get("updated"),
                      "last_login": e.get("last_login"), "totp": totp.status(name), "sessions": counts.get(name, 0)})
     return {"admins": rows, "local": channel.current() == channel.LOCAL,
-            "remote_open": channel.remote_port() is not None,
+            "remote_open": channel.remote_port() is not None, "password_only": auth.password_only(),
             "totp_count": sum(1 for r in rows if r["totp"]["enabled"]), "min_password": auth.MIN_PASSWORD_LEN}
 
 

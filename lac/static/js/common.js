@@ -34,17 +34,20 @@ window.LAC = (() => {
   let hostConfirmed = null;   // 되돌릴 수 없는 작업 확인 창에서 입력한 서버 이름 (본문 confirm_host 로 보냄)
 
   // 외부 접속(Tailscale, Phase 13-2): 서버가 OTP 재입력을 요구하면(403 auth.stepup_required) OTP 를 받고 같은 요청을 한 번 다시 보낸다
-  async function stepUp() {
-    let note = t("auth.stepup_intro");
+  // how: "otp" (2단계 인증 계정) 또는 "password" (비밀번호만으로 외부 로그인 허용 + 2단계 인증 없는 계정)
+  async function stepUp(how = "otp") {
+    const pw = how === "password";
+    let note = t(pw ? "auth.stepup_intro_pw" : "auth.stepup_intro");
     for (let i = 0; i < 3; i++) {
       const v = await form({
-        title: t("auth.stepup_title"), intro: note, submit: t("auth.otp_submit"), server: false,
-        fields: [{ name: "otp", label: t("auth.otp"), required: true,
-                   attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "9", spellcheck: "false" } }],
+        title: t(pw ? "auth.stepup_title_pw" : "auth.stepup_title"), intro: note, submit: t("auth.otp_submit"), server: false,
+        fields: [pw ? { name: "password", label: t("auth.password"), type: "password", required: true, attrs: { autocomplete: "current-password" } }
+          : { name: "otp", label: t("auth.otp"), required: true,
+              attrs: { inputmode: "numeric", autocomplete: "one-time-code", maxlength: "9", spellcheck: "false" } }],
       });
       if (!v) return false;
       try {
-        await request("/api/auth/stepup", { method: "POST", body: JSON.stringify({ otp: v.otp }),
+        await request("/api/auth/stepup", { method: "POST", body: JSON.stringify(pw ? { password: v.password } : { otp: v.otp }),
                                             headers: { "Content-Type": "application/json" }, _noStepUp: true });
         return true;
       } catch (err) {
@@ -61,7 +64,7 @@ window.LAC = (() => {
       return await requestOnce(url, fetchOpts);
     } catch (err) {
       if (err.code !== "auth.stepup_required" || _noStepUp) throw err;
-      if (!(await stepUp())) throw new Error(t("auth.stepup_cancelled"));
+      if (!(await stepUp(err.stepup))) throw new Error(t("auth.stepup_cancelled"));
       return requestOnce(url, fetchOpts);
     }
   }
@@ -76,7 +79,7 @@ window.LAC = (() => {
     if (!r.ok) {
       const msg = (body && body.error) || t("error.500");
       const err = new Error(body && body.detail ? `${msg} (${body.detail})` : msg);
-      err.status = r.status; err.code = body && body.code;
+      err.status = r.status; err.code = body && body.code; err.stepup = body && body.stepup;
       throw err;
     }
     return body;

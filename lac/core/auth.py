@@ -11,7 +11,8 @@
 - 2단계 인증(Phase 13, totp.py): TOTP 를 등록한 계정은 비밀번호 다음에 OTP(또는 복구 코드)를 입력해야 로그인된다.
 - 외부 입구(Phase 13, channel.py - tailscale serve 전용 포트):
     · Funnel·Tailscale 밖 주소·로컬 밖 연결은 403
-    · TOTP 를 등록하지 않은 계정은 로그인할 수 없다
+    · TOTP 를 등록하지 않은 계정은 로그인할 수 없다 - 단 '비밀번호만으로 외부 로그인 허용'(remote_policy.json)을
+      켜면 비밀번호만으로 로그인하고, 변경 전 재확인도 비밀번호로 한다 (외부 접속 화면에서 로컬 입구로만 켜고 끔)
     · 세션은 들어온 입구에 묶인다. 유휴 10분·최대 2시간
     · 변경 요청은 최근 5분 안에 OTP 를 입력했어야 한다 (로그인 OTP 포함, /api/auth/stepup). 아니면 403 auth.stepup_required
     · 되돌리기 어려운 작업(IP·DNS 변경, 인터페이스 끄기, 방화벽 끄기, 전체 업그레이드)은 403 remote.blocked
@@ -81,6 +82,34 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_ENDPOINTS = {"auth.login", "i18n.set_lang", "static"}
 
 _DUMMY_HASH = generate_password_hash("lac-dummy-password")
+
+
+# ---------------------------------------------------------------- 외부 로그인 정책
+def _policy_path():
+    return lac_home() / "remote_policy.json"
+
+
+def remote_policy() -> dict:
+    try:
+        d = json.loads(_policy_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def password_only() -> bool:
+    """외부 입구에서 2단계 인증 없는 계정도 비밀번호만으로 로그인할 수 있는가 (기본 False)."""
+    return remote_policy().get("password_only") is True
+
+
+def set_password_only(on: bool, by: str | None) -> None:
+    write_private(_policy_path(), json.dumps({"password_only": bool(on), "changed": _now_iso(), "by": by},
+                                             ensure_ascii=False))
+
+
+def remote_login_ok(username: str | None) -> bool:
+    """이 계정이 지금 외부 입구로 로그인해 있어도 되는가."""
+    return bool(username) and (totp.enabled(username) or password_only())
 
 
 # ---------------------------------------------------------------- 계정 저장소
@@ -238,6 +267,10 @@ def guard():
         elif not sessions.valid(sid, user):               # 강제 로그아웃됨 (또는 13-2 이전 세션)
             session.clear()
             audit.record("auth.session_expired", "denied", user=user, source=_client_ip(), message="revoked")
+        elif remote and not remote_login_ok(user):        # 비밀번호만 허용을 껐거나 이 계정의 2단계 인증을 끔
+            session.clear()
+            sessions.remove(sid)
+            audit.record("auth.session_expired", "denied", user=user, source=_client_ip(), message="policy")
         elif now - session.get("last_seen", now) > idle or (remote and now - session.get("login_at", now) > REMOTE_MAX_AGE):
             session.clear()
             sessions.remove(sid)
@@ -278,7 +311,9 @@ def guard():
                          target=request.path[:120])
             return _deny("remote.blocked")
         if now - session.get("stepup_at", 0) > STEPUP_SECONDS:
-            return _deny("auth.stepup_required")
+            code = "auth.stepup_required"
+            how = "otp" if totp.enabled(current_user()) else "password"
+            return jsonify(error=t(code if how == "otp" else "auth.stepup_required_pw"), code=code, stepup=how), 403
 
     if request.endpoint in PUBLIC_ENDPOINTS or current_user():
         return None
@@ -299,7 +334,7 @@ def _finish_login(username: str, ip: str, method: str | None = None):
     session["user"] = username
     session["login_at"] = session["last_seen"] = time.time()
     session["channel"] = channel.current()
-    if method:   # 방금 OTP 를 입력함 → 외부에서도 5분 동안 바로 변경 가능
+    if method:   # 방금 OTP(또는 외부에서 비밀번호)를 입력함 → 외부에서도 5분 동안 바로 변경 가능
         session["stepup_at"] = session["login_at"]
     session["sid"] = sessions.create(username, session["channel"], ip, channel.identity(), sessions.client_ua())
     note_login(username)
@@ -309,8 +344,9 @@ def _finish_login(username: str, ip: str, method: str | None = None):
 
 
 def _render_login(error=None, stage="password", status=200):
+    remote = channel.is_remote()
     return render_template("login.html", error=error, has_admin=has_admin(), admin_hint=admin_hint(),
-                           stage=stage, remote=channel.is_remote(),
+                           stage=stage, remote=remote, password_only=remote and password_only(),
                            next=safe_next(request.args.get("next"))), status
 
 
@@ -351,10 +387,12 @@ def login():
         audit.record("auth.login", "failure", user=username or None, source=ip)
         return _render_login(t("auth.failed"), status=401)
     if not totp.enabled(username):
-        if channel.is_remote():   # 외부 입구는 2단계 인증 계정만. 비밀번호가 맞았는지는 드러내지 않는다
-            lockout.fail(f"web:{ip}")
-            audit.record("auth.login", "denied", user=username, source=ip, message="totp_required")
-            return _render_login(t("auth.failed"), status=401)
+        if channel.is_remote():
+            if not password_only():   # 외부 입구는 2단계 인증 계정만. 비밀번호가 맞았는지는 드러내지 않는다
+                lockout.fail(f"web:{ip}")
+                audit.record("auth.login", "denied", user=username, source=ip, message="totp_required")
+                return _render_login(t("auth.failed"), status=401)
+            return _finish_login(username, ip, "password")
         return _finish_login(username, ip)
     session.clear()
     session["otp_pending"] = {"user": username, "at": time.time()}
@@ -364,19 +402,26 @@ def login():
 
 @bp.post("/api/auth/stepup")
 def stepup():
-    """OTP 다시 입력 (외부에서 변경하기 전). 맞으면 5분 동안 변경 가능."""
+    """본인 다시 확인 (외부에서 변경하기 전). OTP, 2단계 인증이 없는 계정은 비밀번호(비밀번호만 허용일 때). 맞으면 5분."""
     user, ip = current_user(), _client_ip()
-    if not totp.enabled(user):
+    by_password = not totp.enabled(user)
+    if by_password and not (channel.is_remote() and password_only()):
         return jsonify(error=t("auth.stepup_no_totp"), code="auth.stepup_no_totp"), 400
     if _locked(ip):
         audit.record("auth.stepup", "denied", user=user, source=ip, message="locked")
         return jsonify(error=t("auth.locked", minutes=LOCK_SECONDS // 60), code="auth.locked"), 429
-    d = request.get_json(silent=True) or {}
-    method = totp.verify(user, str(d.get("otp", ""))[:16])
+    d = request.get_json(silent=True)
+    d = d if isinstance(d, dict) else {}
+    if by_password:
+        pw = d.get("password")
+        method = "password" if isinstance(pw, str) and verify(user, pw) else None
+    else:
+        method = totp.verify(user, str(d.get("otp", ""))[:16])
     if not method:
         lockout.fail(f"web:{ip}")
-        audit.record("auth.stepup", "failure", user=user, source=ip)
-        return jsonify(error=t("auth.otp_failed"), code="auth.otp_failed"), 400
+        audit.record("auth.stepup", "failure", user=user, source=ip, message="password" if by_password else None)
+        key = "admins.bad_my_password" if by_password else "auth.otp_failed"
+        return jsonify(error=t(key), code=key), 400
     lockout.clear(f"web:{ip}")
     session["stepup_at"] = time.time()
     audit.record("auth.stepup", "success", user=user, source=ip, message=method)

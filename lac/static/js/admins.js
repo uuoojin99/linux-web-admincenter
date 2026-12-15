@@ -19,6 +19,10 @@
   function totpWarnings(a) {
     const out = [];
     if (!a.totp.enabled) return out;
+    if (S.password_only) {
+      if (S.remote_open) out.push(t("admins.warn_remote_pw", { name: a.name }));
+      return out;
+    }
     if (S.remote_open) out.push(t("admins.warn_remote", { name: a.name }));
     if (S.totp_count <= 1) out.push(t("admins.warn_last_totp"));
     return out;
@@ -114,7 +118,8 @@
     $("#add").style.display = S.local ? "" : "none";
     const notes = [];
     if (!S.local) notes.push(el("div", { class: "notice-bar info" }, t("admins.remote_view")));
-    if (S.remote_open && !S.totp_count) notes.push(el("div", { class: "notice-bar remote" }, t("admins.no_totp_open")));
+    if (S.password_only) notes.push(el("div", { class: "notice-bar remote" }, t("admins.pw_only_on")));
+    else if (S.remote_open && !S.totp_count) notes.push(el("div", { class: "notice-bar remote" }, t("admins.no_totp_open")));
     $("#adm-notes").replaceChildren(...notes);
     $("#rows").replaceChildren(...S.admins.map((a) => el("tr", {},
       el("td", {}, el("b", {}, a.name), a.me ? el("span", { class: "chip good small" }, t("admins.me")) : null),

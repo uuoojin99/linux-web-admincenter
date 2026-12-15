@@ -854,6 +854,8 @@ html.nav-collapsed .nav-item.active::before { left: -7px; }
 .tn-body { margin: .6rem 0 0 2.45rem; }
 .tn-body > p { margin: .35rem 0; }
 .tn-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .6rem; }
+.tn-policy { margin-top: 1rem; padding-top: .8rem; border-top: 1px solid var(--border); }
+.tn-policy p { margin: .2rem 0; }
 .tn-kv { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: .4rem 0; font-size: .9rem; }
 .tn-kv dt { color: var(--muted); }
 .tn-kv dd { margin: 0; overflow-wrap: anywhere; }

@@ -53,11 +53,12 @@
     if (!S.local) notes.push(el("div", { class: "notice-bar info tn-note" }, t("tailnet.remote_view")));
     if (!S.helper) notes.push(el("div", { class: "notice-bar remote tn-note" }, t("tailnet.need_helper")));
     if (ts.funnel) notes.push(el("div", { class: "notice-bar remote tn-note" }, t("tailnet.funnel_on")));
+    if (S.password_only) notes.push(el("div", { class: "notice-bar remote tn-note" }, t("tailnet.pw_only_on")));
     $("#tn-notes").replaceChildren(...notes);
     if (!S.helper) { $("#tn-steps").replaceChildren(); return; }
 
     const me = S.totp.me;
-    const ok1 = me.enabled, ok2 = !!ts.installed, ok3 = ts.state === "Running";
+    const ok1 = me.enabled || S.password_only, ok2 = !!ts.installed, ok3 = ts.state === "Running";
     const ok4 = ok3 && ts.magicdns && (ts.cert_domains || []).length > 0;
     const open = !!(ts.ours && ts.remote_listening && S.serving === ts.remote_port);
     const first = [ok1, ok2, ok3, ok4, open].indexOf(false);
@@ -65,11 +66,17 @@
 
     // ① 2단계 인증
     const s1 = step(1, t("tailnet.s1"), st(0, ok1),
-      el("p", { class: "muted" }, t("tailnet.s1_lead")),
-      ok1 ? kv([[t("tailnet.totp_since"), (me.created || "").slice(0, 10)], [t("tailnet.recovery_left"), String(me.recovery_left)]])
-        : (S.totp.any ? el("p", { class: "small" }, t("tailnet.totp_others")) : null),
-      el("div", { class: "tn-actions" }, btn(ok1 ? t("tailnet.totp_again") : t("tailnet.totp_start"), enrollTotp, { kind: ok1 ? "" : "primary" }),
-        ok1 ? btn(t("tailnet.totp_off"), disableTotp, { kind: "danger" }) : null));
+      el("p", { class: "muted" }, t(S.password_only ? "tailnet.s1_lead_pw" : "tailnet.s1_lead")),
+      me.enabled ? kv([[t("tailnet.totp_since"), (me.created || "").slice(0, 10)], [t("tailnet.recovery_left"), String(me.recovery_left)]])
+        : (S.totp.any && !S.password_only ? el("p", { class: "small" }, t("tailnet.totp_others")) : null),
+      el("div", { class: "tn-actions" }, btn(me.enabled ? t("tailnet.totp_again") : t("tailnet.totp_start"), enrollTotp, { kind: ok1 ? "" : "primary" }),
+        me.enabled ? btn(t("tailnet.totp_off"), disableTotp, { kind: "danger" }) : null),
+      el("div", { class: "tn-policy" },
+        el("p", { class: "small" }, el("b", {}, t("tailnet.pw_only")), " ",
+          el("span", { class: `chip ${S.password_only ? "danger" : "muted-chip"}` }, S.password_only ? t("tailnet.pw_only_yes") : t("tailnet.pw_only_no"))),
+        el("p", { class: "muted small" }, t("tailnet.pw_only_lead")),
+        el("div", { class: "tn-actions" }, S.password_only ? btn(t("tailnet.pw_only_turn_off"), () => setPasswordOnly(false))
+          : btn(t("tailnet.pw_only_turn_on"), () => setPasswordOnly(true), { kind: "danger" }))));
 
     // ② 설치
     const os = ts.os || {};
@@ -116,8 +123,8 @@
     } else {
       const port = el("input", { type: "number", min: "1024", max: "65535", value: String(ts.remote_port || 5001), class: "tn-port",
                                  "aria-label": t("tailnet.port") });
-      const ready = ok3 && ok4 && S.totp.any;
-      const why = !S.totp.any ? t("tailnet.need_totp") : !ok4 ? t("tailnet.need_steps") : "";
+      const ready = ok3 && ok4 && (S.totp.any || S.password_only);
+      const why = !(S.totp.any || S.password_only) ? t("tailnet.need_totp") : !ok4 ? t("tailnet.need_steps") : "";
       b5 = [el("p", { class: "muted" }, t("tailnet.s5_lead")),
         ts.proxy443 && !ts.ours ? el("p", { class: "warn-text small" }, t("tailnet.p443_other", { to: ts.proxy443 })) : null,
         ts.remote_port && !open ? el("p", { class: "warn-text small" }, t("tailnet.half_open", { port: ts.remote_port })) : null,
@@ -216,9 +223,27 @@
     await load();
   }
 
+  async function setPasswordOnly(on) {
+    if (on) {
+      const v = await form({ title: t("tailnet.pw_only_on_title"), submit: t("tailnet.pw_only_turn_on"), danger: true, server: false,
+        intro: el("div", {}, ...["tailnet.pw_only_warn1", "tailnet.pw_only_warn2", "tailnet.pw_only_warn3"].map((k) => el("p", { class: "warn-text" }, t(k)))),
+        fields: [{ name: "password", label: t("tailnet.password"), type: "password", required: true, attrs: { autocomplete: "current-password" } }] });
+      if (!v) return;
+      await send("/api/tailnet/password-only", "POST", { on: true, password: v.password });
+      toast(t("tailnet.pw_only_on_done"), "ok");
+    } else {
+      const v = await form({ title: t("tailnet.pw_only_turn_off"), submit: t("tailnet.pw_only_turn_off"), server: false,
+        intro: t("tailnet.pw_only_off_body"), fields: [] });
+      if (!v) return;
+      const r = await send("/api/tailnet/password-only", "POST", { on: false });
+      toast(t("tailnet.pw_only_off_done", { n: r.sessions }), "ok");
+    }
+    await load();
+  }
+
   async function disableTotp() {
     const last = S.totp.count <= 1;
-    const warn = last && S.ts && S.ts.ours ? t("tailnet.totp_off_last_open") : last ? t("tailnet.totp_off_last") : t("tailnet.totp_off_body");
+    const warn = S.password_only ? t("tailnet.totp_off_pw_only") : last && S.ts && S.ts.ours ? t("tailnet.totp_off_last_open") : last ? t("tailnet.totp_off_last") : t("tailnet.totp_off_body");
     const v = await form({ title: t("tailnet.totp_off_title"), submit: t("tailnet.totp_off"), danger: true, intro: warn,
       fields: [{ name: "password", label: t("tailnet.password"), type: "password", required: true, attrs: { autocomplete: "current-password" } },
                { name: "code", label: t("tailnet.current_code"), required: true, attrs: { autocomplete: "one-time-code", inputmode: "numeric" } }] });

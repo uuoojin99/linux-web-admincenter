@@ -8,6 +8,8 @@
 - 언제나 LAC 가 설치된 이 서버(LOCAL_TARGET)의 helper 를 부른다. 화면에서 다른 서버를 골라 두었어도 마찬가지.
 - 2단계 인증 등록은 비밀번호를 다시 받고, 이미 등록한 계정이면 지금 OTP(또는 복구 코드)도 받는다.
   등록 중인 비밀키는 서버 세션(서명 쿠키)에만 5분 동안 두고, 확인 코드가 맞을 때 admins.json 에 저장한다.
+- '비밀번호만으로 외부 로그인 허용'(auth.password_only): 켜면 2단계 인증 없는 계정도 외부에서 비밀번호로 로그인하고,
+  2단계 인증 계정이 없어도 입구를 열 수 있다. 켤 때 비밀번호 재확인, 끄면 그런 외부 로그인을 바로 끊는다.
 """
 from __future__ import annotations
 
@@ -64,7 +66,7 @@ def api_status():
     out = {"local": channel.current() == channel.LOCAL, "helper": privilege.status()["available"],
            "totp": {"me": me, "any": totp.any_enabled(),
                     "count": sum(1 for e in auth.load_admins().values() if (e.get("totp") or {}).get("secret"))}, "admin_dns_url": ADMIN_DNS_URL,
-           "serving": channel.remote_port()}
+           "serving": channel.remote_port(), "password_only": auth.password_only()}
     if out["helper"]:
         try:
             st = _local_helper("remote.status", audited=False)["data"]
@@ -103,7 +105,7 @@ def api_enable():
     port = d.get("port", 5001)
     if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
         return ops.bad("tailnet.bad_port")
-    if not totp.any_enabled():   # 외부에서는 2단계 인증 계정만 로그인 → 아무도 없으면 열어도 못 들어온다
+    if not totp.any_enabled() and not auth.password_only():   # 외부에서는 2단계 인증 계정만 → 아무도 없으면 못 들어온다
         return ops.bad("tailnet.need_totp")
     return _act("remote.enable", {"port": port}, timeout=60)
 
@@ -121,6 +123,36 @@ def api_logout():
 @bp.post("/api/tailnet/uninstall")
 def api_uninstall():
     return _act("remote.uninstall")
+
+
+# ---------------------------------------------------------------- 비밀번호만으로 외부 로그인 허용
+@bp.post("/api/tailnet/password-only")
+def api_password_only():
+    """켜기: 내 비밀번호 재확인 (틀리면 잠금 횟수). 끄기: 확인 없이, 2단계 인증 없는 계정의 외부 로그인을 바로 끊는다."""
+    from . import lockout, sessions
+    d = ops.json_body()
+    on = d.get("on")
+    if not isinstance(on, bool):
+        return ops.bad("error.400")
+    user, ip = auth.current_user(), channel.client_ip() or "-"
+    if on:
+        if lockout.locked(f"web:{ip}"):
+            return jsonify(error=t("auth.locked", minutes=lockout.LOCK_SECONDS // 60), code="auth.locked"), 429
+        pw = d.get("password")
+        if not isinstance(pw, str) or not auth.verify(user, pw):
+            lockout.fail(f"web:{ip}")
+            audit.record("auth.remote_password_only", "denied", **context.who(), message="bad password")
+            return ops.bad("tailnet.bad_password")
+        lockout.clear(f"web:{ip}")
+    auth.set_password_only(on, user)
+    cut = 0
+    if not on:
+        for s in sessions.listing():
+            if s["channel"] == channel.TAILSCALE and not totp.enabled(s["user"]):
+                sid = sessions.resolve(s["id"])
+                cut += bool(sid and sessions.remove(sid))
+    audit.record("auth.remote_password_only", "success", **context.who(), message=("on" if on else f"off sessions={cut}"))
+    return jsonify(ok=True, password_only=on, sessions=cut)
 
 
 # ---------------------------------------------------------------- ① 2단계 인증 등록 (R3)

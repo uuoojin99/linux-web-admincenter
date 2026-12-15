@@ -10,7 +10,7 @@
     <pre>{{ admin_hint }}</pre>
   </div>
   {% endif %}
-  {% if remote %}<p class="notice remote-notice">{{ t('auth.remote_notice') }}</p>{% endif %}
+  {% if remote %}<p class="notice remote-notice">{{ t('auth.remote_notice_pw' if password_only else 'auth.remote_notice') }}</p>{% endif %}
   {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
   {% if stage == 'otp' %}
   <form method="post" class="submit-once" action="{{ url_for('auth.login', next=next) }}">
