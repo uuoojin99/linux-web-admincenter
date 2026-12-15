@@ -16,7 +16,7 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import HTTPException
 
 import collectors
-from lac.core import auth, channel, fs, hosts, i18n, jobs, privilege, runner, search, sessions, tailnet
+from lac.core import admins, auth, channel, fs, hosts, i18n, jobs, privilege, runner, search, sessions, tailnet
 from lac.core.config import INSTALL_DIR, VERSION, secret_key
 from lac.core.target import TargetError
 from lac.modules.registry import BY_ID, MODULES
@@ -91,6 +91,7 @@ def create_app(config: dict | None = None) -> Flask:
     app.register_blueprint(hosts.bp)
     app.register_blueprint(sessions.bp)
     app.register_blueprint(tailnet.bp)
+    app.register_blueprint(admins.bp)
     app.before_request(auth.guard)
     app.before_request(hosts.apply_selection)   # 고른 서버를 요청의 대상으로 (인증 확인 뒤)
 

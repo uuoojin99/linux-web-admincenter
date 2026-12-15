@@ -1,8 +1,10 @@
 """인증·세션·CSRF (Security Layer).
 
 - 관리자 계정: LAC_HOME/admins.json (0600), 비밀번호는 Werkzeug PBKDF2 해시만 저장.
-  계정 생성/변경은 CLI 로만 가능: python3 -m lac.cli set-password <이름>
+  첫 계정은 CLI 로만 만든다: python3 -m lac.cli set-password <이름>
   (웹에서 최초 계정을 만들게 하면 먼저 접속한 사람이 가로챌 수 있으므로 제공하지 않음)
+  로그인한 뒤에는 관리자 계정 화면(admins.py)에서 추가·비밀번호 초기화·삭제·2단계 인증 끄기를 할 수 있다
+  (서버에 직접 들어온 로컬 입구에서만. 외부 입구에서는 자기 비밀번호 바꾸기만 - OTP 재입력 후).
 - 세션: HttpOnly, SameSite=Strict, 절대 만료 8시간, 유휴 30분.
 - CSRF: GET/HEAD/OPTIONS 외 모든 요청에 세션 토큰 필요(폼 csrf_token 또는 X-CSRF-Token 헤더).
 - 로그인 실패 5회 → 해당 IP 5분 잠금(lockout.py, 파일 저장 - 재시작해도 유지). 성공/실패/잠금은 감사 로그에 기록(비밀번호 제외).
@@ -52,6 +54,8 @@ def remote_blocked() -> bool:
     """외부 입구에서 막는 작업: 휴대폰으로 하다 실수하면 접속이 끊겨 되돌릴 수 없는 것."""
     ep, va = request.endpoint, request.view_args or {}
     if ep and ep.startswith("tailnet."):   # 외부 접속 설정·2단계 인증 등록은 서버에 직접 들어온 경우만
+        return True
+    if ep and ep.startswith("admins.") and ep != "admins.api_password":   # 관리자 계정 추가·초기화·삭제·OTP 끄기
         return True
     if ep == "network.api_link":
         return va.get("state") == "down"
@@ -125,20 +129,48 @@ def update_admin(username: str, fn) -> None:
     _modify(change)
 
 
-def set_password(username: str, password: str) -> None:
+def _now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def set_password(username: str, password: str, *, create: bool | None = None) -> None:
+    """비밀번호 저장. create=True 면 새 계정만(있으면 auth.admin_exists), False 면 있는 계정만, None 이면 둘 다."""
     if not USERNAME_RE.match(username):
         raise ValueError("auth.invalid_username")
     if len(password) < MIN_PASSWORD_LEN:
         raise ValueError("auth.password_too_short")
-    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    now = _now_iso()
     pw_hash = generate_password_hash(password)
 
     def change(admins: dict) -> None:
+        if create is True and username in admins:
+            raise ValueError("auth.admin_exists")
+        if create is False and username not in admins:
+            raise ValueError("auth.no_such_admin")
         entry = admins.get(username, {"created": now})
         entry["password_hash"] = pw_hash
         entry["updated"] = now
         admins[username] = entry
     _modify(change)
+
+
+def delete_admin(username: str) -> None:
+    """계정 삭제. 마지막 계정은 지우지 않는다 (아무도 로그인할 수 없게 됨)."""
+    def change(admins: dict) -> None:
+        if username not in admins:
+            raise ValueError("auth.no_such_admin")
+        if len(admins) <= 1:
+            raise ValueError("admins.last_admin")
+        admins.pop(username)
+    _modify(change)
+
+
+def note_login(username: str) -> None:
+    """마지막 로그인 시각 (관리자 계정 화면 표시용). 실패해도 로그인은 막지 않는다."""
+    try:
+        update_admin(username, lambda e: e.__setitem__("last_login", _now_iso()))
+    except (OSError, ValueError):
+        pass
 
 
 def verify(username: str, password: str) -> bool:
@@ -270,6 +302,7 @@ def _finish_login(username: str, ip: str, method: str | None = None):
     if method:   # 방금 OTP 를 입력함 → 외부에서도 5분 동안 바로 변경 가능
         session["stepup_at"] = session["login_at"]
     session["sid"] = sessions.create(username, session["channel"], ip, channel.identity(), sessions.client_ua())
+    note_login(username)
     csrf_token()
     audit.record("auth.login", "success", user=username, source=ip, message=method)
     return redirect(safe_next(request.args.get("next")))

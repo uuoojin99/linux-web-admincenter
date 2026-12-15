@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ t('admins.title') }} · {{ t('app.name') }}{% endblock %}
+{% block content %}
+<div class="module-head"><h1>{{ t('admins.title') }}</h1>
+  <button class="btn small-btn" id="refresh" type="button">{{ t('dashboard.refresh_now') }}</button>
+  <button class="btn small-btn" id="my-password" type="button">{{ t('admins.my_password') }}</button>
+  <button class="btn small-btn primary" id="add" type="button">{{ t('admins.add') }}</button></div>
+<p class="lead">{{ t('admins.lead') }}</p>
+<div id="adm-notes"></div>
+<section class="card table-wrap">
+  <table class="data-table">
+    <thead><tr><th>{{ t('admins.col.name') }}</th><th>{{ t('admins.col.totp') }}</th><th>{{ t('admins.col.last_login') }}</th>
+      <th>{{ t('admins.col.devices') }}</th><th>{{ t('admins.col.created') }}</th><th>{{ t('admins.col.updated') }}</th>
+      <th>{{ t('common.actions') }}</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="7" class="muted">{{ t('common.loading') }}</td></tr></tbody>
+  </table>
+</section>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/admins.js') }}"></script>{% endblock %}
