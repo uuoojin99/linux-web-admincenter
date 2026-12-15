@@ -160,6 +160,40 @@ def content(raw: str) -> dict:
     return out
 
 
+def tail(raw: str, lines: int = 500, grep: str | None = None) -> dict:
+    """끝부분 보기 (N2): 큰 로그 파일의 마지막 lines 줄 (grep 이 있으면 그 글자가 든 줄). 규칙은 helper 와 같은 함수.
+
+    LAC 계정이 읽을 수 있으면 직접, 아니면 helper fs.tail (root, 읽기 전용). root 로 읽은 것은 라우트가 감사 기록을 남긴다.
+    """
+    path = normalize(raw)
+    real = os.path.realpath(path)
+    h = helper_module()
+    if h.content_denied(real):
+        raise PathError("permissions.content_denied")
+    try:
+        lines, grep = h._tail_params({"lines": lines, "grep": grep})
+    except h.HelperError:
+        raise PathError("files.tail_invalid") from None
+    via = "lac"
+    try:
+        out = h.read_tail(real, lines, grep)
+    except FileNotFoundError:
+        raise PathError("permissions.not_found") from None
+    except PermissionError:
+        res = ops.query("fs.tail", {"path": path, "lines": lines, "grep": grep})
+        if not res or not res.get("data"):
+            raise PathError("permissions.no_access") from None
+        out, via = res["data"], "root"
+    except OSError as exc:
+        if exc.errno == 40:
+            raise PathError("permissions.content_denied") from None
+        raise PathError("permissions.no_access") from None
+    if out.get("reason") == "denied":
+        raise PathError("permissions.content_denied")
+    out.update(path=path, via=via, requested=lines, grep=grep)
+    return out
+
+
 def usage(raw: str) -> dict:
     """폴더 용량·항목 수 (삭제 확인·상세). LAC 계정이 못 읽으면 helper fs.usage (읽기 전용)."""
     path = normalize(raw)

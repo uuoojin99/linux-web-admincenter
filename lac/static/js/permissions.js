@@ -350,6 +350,7 @@
     return svg;
   }
 
+  let TAIL = null;
   async function loadContent(d) {
     const note = $("#content-note"), box = $("#content-editor");
     const seq = ++contentSeq;
@@ -357,6 +358,8 @@
     CONTENT = null;
     $("#content-actions").replaceChildren();
     box.classList.add("hidden");
+    if (TAIL) { TAIL.destroy(); TAIL = null; }
+    $("#content-tail").classList.add("hidden");
     if (isDir(d)) {
       note.textContent = t("files.content_dir");
       return;
@@ -376,6 +379,13 @@
     if (seq !== contentSeq) return;   // 그사이 다른 항목을 고름
     if (c.text == null) {
       note.textContent = t(`files.reason.${c.reason}`, { size: fmt.bytes(c.size || 0), max: fmt.bytes(c.max) });
+      // 큰 파일·UTF-8 이 아닌 파일·.gz 는 끝부분 보기 (N2, 읽기 전용)
+      if (c.reason === "too_large" || c.reason === "not_utf8" || (c.reason === "binary" && /\.gz$/i.test(d.path))) {
+        note.textContent += " " + t("files.tail_instead");
+        const tb = $("#content-tail");
+        tb.classList.remove("hidden");
+        TAIL = window.LACTail.mount(tb, d.path);
+      }
       return;
     }
     const lines = c.text ? c.text.split("\n").length - (c.text.endsWith("\n") ? 1 : 0) : 0;
@@ -538,7 +548,7 @@
         toast(t("common.failed"), "fail", err.code === "helper.configtest_failed" ? err.detail : err.message);
       }
     }) : null;
-    const out = el("details", { open: res.ok ? null : "" }, el("summary", { class: "small" }, res.command || t("files.check_output")),
+    const out = el("details", res.ok ? {} : { open: "" }, el("summary", { class: "small" }, res.command || t("files.check_output")),
       el("pre", { class: "log-pre" }, res.output || "-"));
     box.replaceChildren(el("div", { class: "cfg-check-head" },
       el("b", {}, t("files.check_title", { unit })),

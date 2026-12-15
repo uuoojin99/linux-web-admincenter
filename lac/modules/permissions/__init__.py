@@ -37,6 +37,35 @@ def api_content():
     return jsonify(d)
 
 
+TAIL_AUDIT_EVERY = 600   # 같은 파일을 root 로 계속 읽어도(5초 따라가기) 감사는 10분에 한 번
+
+
+@bp.get("/api/permissions/tail")
+def api_tail():
+    """끝부분 보기 (N2). lines: 200·500·1000·5000, grep: 글자 검색(대소문자 무시)."""
+    import time
+    from flask import session
+    a = request.args
+    lines = a.get("lines", "500")
+    try:
+        d = collect("permissions.tail", raw=a.get("path", ""), lines=int(lines) if lines.isdigit() else -1,
+                    grep=a.get("grep") or None)
+    except service.PathError as exc:
+        return ops.bad(str(exc))
+    if d.get("via") == "root":
+        from lac.core import audit, context
+        key = f"{context.target().name}:{d.get('path')}"
+        seen = session.get("tail_audit") or {}
+        now = time.time()
+        if now - seen.get(key, 0) > TAIL_AUDIT_EVERY:
+            audit.record("fs.tail", "success", **context.who(), target=d.get("path"), host=context.target().name,
+                         params={"lines": d.get("requested"), "grep": d.get("grep")})
+            seen = {k: v for k, v in seen.items() if now - v <= TAIL_AUDIT_EVERY}
+            seen[key] = now
+            session["tail_audit"] = dict(list(seen.items())[-20:])
+    return jsonify(d)
+
+
 @bp.get("/api/permissions/attrs")
 def api_attrs():
     try:

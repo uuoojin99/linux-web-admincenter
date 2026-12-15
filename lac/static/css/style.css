@@ -884,3 +884,12 @@ html.nav-collapsed .nav-item.active::before { left: -7px; }
 /* 서비스 목록: 설정 검사 서비스는 버튼이 많아 줄바꿈 (N1) */
 #svc-rows .actions-cell { white-space: normal; min-width: 15rem; }
 #svc-rows .actions-cell .btn { margin: 0 .2rem .25rem 0; }
+
+/* 끝부분 보기 (N2) */
+.tail-bar { margin: .4rem 0; }
+.tail-bar input[type=search] { min-width: 12rem; }
+.tail-pre { max-height: 60vh; min-height: 8rem; white-space: pre; }
+.lf-path { margin: .3rem 0 .5rem; font-family: var(--mono, monospace); font-size: .9rem; }
+.lf-list { max-height: 40vh; overflow: auto; }
+.lf-title { margin: 1rem 0 .2rem; font-size: 1rem; font-family: var(--mono, monospace); word-break: break-all; }
+#lf-rows tr.picked { background: var(--hover, rgba(36, 87, 197, .08)); }

@@ -57,6 +57,7 @@
       </div>
       <div class="cfg-check hidden" id="content-check" aria-live="polite"></div>
       <div class="hidden" id="content-editor"></div>
+      <div class="hidden" id="content-tail"></div>
     </div>
     <div class="fx-panel hidden" data-panel="perm">
       <div id="info"></div>
@@ -74,4 +75,5 @@
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ url_for('static', filename='js/editor.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tailview.js') }}"></script>
 <script src="{{ url_for('static', filename='js/permissions.js') }}"></script>{% endblock %}

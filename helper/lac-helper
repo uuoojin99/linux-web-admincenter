@@ -1466,6 +1466,135 @@ def read_content(real: str) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- 끝부분 보기 (N2: 큰 로그 파일)
+TAIL_LINES = (200, 500, 1000, 5000)
+TAIL_SCAN_MAX = 64 * 1024 * 1024        # 끝에서 이만큼까지만 훑는다 (파일이 아무리 커도 가볍게)
+TAIL_GZ_MAX = 512 * 1024 * 1024         # .gz 는 처음부터 풀어야 하므로 풀린 크기 한도
+TAIL_LINE_MAX = 4000                    # 한 줄 최대 글자 (넘으면 자름)
+TAIL_GREP_MAX = 200
+TAIL_BLOCK = 64 * 1024
+
+
+def _tail_text(b: bytes) -> str:
+    t = b.decode("utf-8", errors="replace").rstrip("\r")
+    return t if len(t) <= TAIL_LINE_MAX else t[:TAIL_LINE_MAX] + " …"
+
+
+def _tail_open(real: str):
+    """read_content 와 같은 규칙으로 연다 (링크 따라가지 않음, 연 파일 재확인, 비밀 파일 거부). (fd, stat) 또는 거부 dict."""
+    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    opened = os.readlink(f"/proc/self/fd/{fd}")
+    if opened != real or content_denied(opened):
+        os.close(fd)
+        return None, {"lines": None, "reason": "denied"}
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        return None, {"lines": None, "reason": "not_file", "size": st.st_size}
+    return fd, st
+
+
+def read_tail(real: str, lines: int = 500, grep: str | None = None) -> dict:
+    """파일 끝에서부터 거꾸로 읽어 마지막 lines 줄(grep 이 있으면 그 글자가 든 줄, 대소문자 무시)을 돌려준다.
+
+    {"lines": [...], "size", "mtime", "scanned": 훑은 바이트, "complete": 파일 처음까지 봤는지, "gz": bool,
+     "reason": None | denied · not_file · binary · gz_too_large}
+    UTF-8 이 아닌 글자는 대체 문자로, 너무 긴 줄은 잘라서. .gz(내용이 gzip)면 풀면서 처음부터 읽는다.
+    """
+    if lines not in TAIL_LINES:
+        raise ValueError("lines")
+    needle = grep.casefold() if grep else None
+    fd, st = _tail_open(real)
+    if fd is None:
+        return st
+    out = {"lines": [], "size": st.st_size, "mtime": int(st.st_mtime), "scanned": 0, "complete": False,
+           "gz": False, "reason": None}
+    try:
+        head = os.pread(fd, 2, 0)
+        if head == b"\x1f\x8b":
+            return _tail_gz(fd, out, lines, needle)
+        pos, rest, got, first = st.st_size, b"", [], True
+        while pos > 0 and len(got) < lines and out["scanned"] < TAIL_SCAN_MAX:
+            n = min(TAIL_BLOCK, pos)
+            pos -= n
+            block = os.pread(fd, n, pos)
+            out["scanned"] += len(block)
+            if first and b"\x00" in block[-8192:]:
+                out["reason"] = "binary"
+                return out
+            buf = block + rest
+            parts = buf.split(b"\n")
+            if first and parts and parts[-1] == b"":
+                parts.pop()          # 마지막 줄 끝의 줄바꿈
+            first = False
+            rest = parts.pop(0) if pos > 0 else b""   # 맨 앞 조각은 앞 블록과 이어질 수 있음 (파일 처음이면 완전한 줄)
+            for raw in reversed(parts):
+                line = _tail_text(raw)
+                if needle is None or needle in line.casefold():
+                    got.append(line)
+                    if len(got) >= lines:
+                        break
+            if len(rest) > TAIL_SCAN_MAX:   # 줄바꿈 없는 거대한 덩어리
+                break
+        out["complete"] = pos == 0 and len(got) < lines
+        out["lines"] = list(reversed(got))
+        return out
+    finally:
+        os.close(fd)
+
+
+def _tail_gz(fd: int, out: dict, lines: int, needle) -> dict:
+    import collections
+    import gzip
+    out["gz"] = True
+    keep = collections.deque(maxlen=lines)
+    total = 0
+    with os.fdopen(os.dup(fd), "rb") as raw_f, gzip.GzipFile(fileobj=raw_f) as g:
+        try:
+            for raw in g:
+                total += len(raw)
+                if total > TAIL_GZ_MAX:
+                    out.update(reason="gz_too_large", scanned=total, lines=None)
+                    return out
+                if b"\x00" in raw:
+                    out.update(reason="binary", scanned=total, lines=None)
+                    return out
+                line = _tail_text(raw.rstrip(b"\n"))
+                if needle is None or needle in line.casefold():
+                    keep.append(line)
+        except (OSError, EOFError):   # 손상된 gzip: 읽은 데까지
+            out["reason"] = "gz_broken"
+    out.update(lines=list(keep), scanned=total, complete=True)
+    return out
+
+
+def _tail_params(p: dict):
+    lines = p.get("lines", 500)
+    if lines not in TAIL_LINES or isinstance(lines, bool):
+        raise HelperError("helper.invalid", "lines")
+    grep = p.get("grep")
+    if grep in (None, ""):
+        grep = None
+    elif not isinstance(grep, str) or len(grep) > TAIL_GREP_MAX or any(ord(c) < 32 for c in grep):
+        raise HelperError("helper.invalid", "grep")
+    return lines, grep
+
+
+def plan_fs_tail(p: dict) -> list[Step]:
+    """파일 끝부분 보기 (LAC 계정이 읽을 수 없는 로그 등). 비밀 파일(CONTENT_DENY)은 거부. 읽기 전용."""
+    raw = p.get("path")
+    if not isinstance(raw, str) or not raw.startswith("/") or len(raw) > 4096 or any(c in raw for c in "\x00\n\r"):
+        raise HelperError("helper.invalid", "path must be absolute")
+    lines, grep = _tail_params(p)
+    path = os.path.normpath(raw)
+    real = os.path.realpath(path)
+    if content_denied(real):
+        raise HelperError("helper.path_denied", real)
+    if not os.path.lexists(real):
+        raise HelperError("helper.not_found", path)
+    return [Step(["tail", "-n", str(lines), path], func=lambda: read_tail(real, lines, grep))]
+
+
 def plan_fs_read(p: dict) -> list[Step]:
     """파일 내용 보기 (LAC 계정이 읽을 수 없는 파일). 비밀 파일(CONTENT_DENY)은 거부."""
     raw = p.get("path")
@@ -3042,7 +3171,7 @@ ACTIONS = {
     "cron.list": plan_cron_list, "cron.save": plan_cron_save,
     "disk.mount": plan_disk_mount, "disk.umount": plan_disk_umount,
     "integrity.hash": plan_integrity_hash, "integrity.tree": plan_integrity_tree,
-    "fs.list": plan_fs_list, "fs.read": plan_fs_read, "fs.usage": plan_fs_usage, "fs.attrs": plan_fs_attrs,
+    "fs.list": plan_fs_list, "fs.read": plan_fs_read, "fs.tail": plan_fs_tail, "fs.usage": plan_fs_usage, "fs.attrs": plan_fs_attrs,
     "fs.mkdir": plan_fs_mkdir, "fs.create": plan_fs_create, "fs.rename": plan_fs_rename,
     "fs.delete": plan_fs_delete, "fs.copy": plan_fs_copy, "fs.move": plan_fs_move,
     "fs.write": plan_fs_write, "fs.history": plan_fs_history, "fs.restore": plan_fs_restore,

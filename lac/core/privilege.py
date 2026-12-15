@@ -48,6 +48,7 @@ PRIVILEGED_ACTIONS: dict[str, str] = {
     "integrity.hash": "파일 해시 계산 (root 읽기 전용)", "integrity.tree": "디렉터리 해시 목록 (root 읽기 전용)",
     "fs.list": "디렉터리 목록 조회 (경로 선택기, root 읽기 전용 - 이름·권한·크기만)",
     "fs.read": "파일 내용 보기 (root 읽기 전용, 1 MiB 까지, 비밀번호 해시·개인 키·LAC 데이터 제외)",
+    "fs.tail": "파일 끝부분 보기 (root 읽기 전용, 큰 로그·.gz, 비밀 파일 제외)",
     "fs.usage": "폴더 용량·항목 수 (root 읽기 전용)",
     "fs.attrs": "파일 속성 lsattr (root 읽기 전용)",
     "remote.status": "외부 접속(Tailscale) 상태 (읽기 전용)", "remote.install": "Tailscale 설치 (공식 apt 저장소)",

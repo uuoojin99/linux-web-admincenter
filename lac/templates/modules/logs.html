@@ -2,7 +2,12 @@
 {% block content %}
 {% include "_module_header.html" %}
 
-<section class="card">
+<div class="tabs" role="tablist">
+  <button class="tab" role="tab" aria-selected="true" data-tab="journal">{{ t('logs.tab.journal') }}</button>
+  <button class="tab" role="tab" aria-selected="false" data-tab="files">{{ t('logs.tab.files') }}</button>
+</div>
+
+<section class="card tab-panel" id="panel-journal">
   <form id="log-form" class="toolbar">
     <label>{{ t('logs.source') }}
       <select id="source" name="source">
@@ -41,5 +46,20 @@
     </table>
   </div>
 </section>
+
+<section class="card tab-panel hidden" id="panel-files">
+  <p class="muted small">{{ t('logs.files_lead') }}</p>
+  <div class="lf-path" id="lf-path"></div>
+  <div class="table-wrap lf-list">
+    <table class="data-table">
+      <thead><tr><th>{{ t('permissions.col.name') }}</th><th class="num">{{ t('permissions.col.size') }}</th><th>{{ t('logs.files_mtime') }}</th></tr></thead>
+      <tbody id="lf-rows"></tbody>
+    </table>
+  </div>
+  <h3 class="lf-title hidden" id="lf-title"></h3>
+  <div id="lf-tail"></div>
+</section>
 {% endblock %}
-{% block scripts %}<script src="{{ url_for('static', filename='js/logs.js') }}"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/logs.js') }}"></script>
+<script src="{{ url_for('static', filename='js/tailview.js') }}"></script>
+<script src="{{ url_for('static', filename='js/logfiles.js') }}"></script>{% endblock %}
