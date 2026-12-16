@@ -14,9 +14,7 @@
 
 </div>
 
-<!-- 스크린샷 1: 웹 대시보드 → docs/images/web-dashboard.png 를 넣은 뒤 아래 줄의 주석을 푸세요
 <p align="center"><img src="docs/images/web-dashboard.png" alt="LAC 웹 대시보드" width="860"></p>
--->
 
 ---
 
@@ -35,9 +33,7 @@
 | 💾 저장·백업 | 저장 장치 · 압축 · 백업·복구 · 패키지 · 예약 작업(cron) |
 | 🧰 도구 | 명령어 가이드 · 감사 로그 · 통합 검색 |
 
-<!-- 스크린샷 2: TUI 화면 → docs/images/tui.png 를 넣은 뒤 아래 줄의 주석을 푸세요
 <p align="center"><img src="docs/images/tui.png" alt="LAC 터미널 화면(TUI)" width="760"></p>
--->
 
 ## 📋 요구 사항
 
@@ -90,9 +86,7 @@ ssh -L 5000:127.0.0.1:5000 <계정>@<중앙 서버 IP>
 > [!TIP]
 > 서버 터미널에서 바로 쓰려면 `lac tui`를 실행하세요. 웹과 같은 계정으로 로그인합니다.
 
-<!-- 스크린샷 3: 로그인 뒤 첫 화면(서버 목록) → docs/images/server-list.png 를 넣은 뒤 아래 줄의 주석을 푸세요
 <p align="center"><img src="docs/images/server-list.png" alt="서버 목록 화면" width="760"></p>
--->
 
 ## 🖥️ 다른 서버(노드) 추가
 
@@ -131,9 +125,7 @@ sudo lac remote enable     # 2) Tailscale 설치·로그인 → LAC 외부 입�
 > 처음 한 번은 Tailscale 관리 화면(DNS 메뉴)에서 **MagicDNS**와 **HTTPS Certificates**를 켜야 합니다. 꺼져 있으면 `remote enable`이 알려 줍니다.
 > 처음 접속은 인증서 발급 때문에 30~60초 걸릴 수 있습니다.
 
-<!-- 스크린샷 4: 휴대폰 화면 → docs/images/mobile.png 를 넣은 뒤 아래 줄의 주석을 푸세요
 <p align="center"><img src="docs/images/mobile.png" alt="휴대폰에서 연 LAC" width="300"></p>
--->
 
 ### 외부 접속 규칙
 
