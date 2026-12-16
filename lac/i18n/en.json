@@ -676,7 +676,8 @@
   "module.permissions.limits": [
     "Changes require the root helper",
     "Protected system paths (/usr, /boot, /etc/shadow, /etc/sudoers, ...) and top-level directories such as /, /etc, /home cannot be changed",
-    "Recursive changes only under /home, /srv, /opt, /var/www, /tmp, /mnt, /media; setuid/setgid cannot be set",
+    "Recursive changes only under /home, /srv, /opt, /var/www, /tmp, /mnt, /media",
+    "Special bits (setuid, setgid, sticky) cannot be applied recursively; setuid on regular files only, sticky on directories only; setuid/setgid files cannot be group/other writable",
     "Content of password hashes (/etc/shadow), private keys and LAC's own data is never shown",
     "Files the LAC account cannot read are read through the helper and audited"
   ],
@@ -703,7 +704,8 @@
   "module.services.implemented": [
     "systemd services with search, state filter and boot state",
     "Details (PID, memory, unit file, …) and recent logs",
-    "Start, stop, restart; enable/disable at boot"
+    "Start, stop, restart; enable/disable at boot",
+    "Config test: test button for nginx, apache2 and php-fpm, automatic test before reload and restart"
   ],
   "module.services.limits": [
     "Control needs the root helper",
@@ -713,12 +715,13 @@
   "module.logs.implemented": [
     "System, authentication, kernel and per-service logs from the systemd journal",
     "Priority, period and line filters; case-insensitive search",
-    "Live view (every 3 s, new entries only)"
+    "Live view (every 3 s, new entries only)",
+    "Log files tab: browse /var/log, read the end of any file however large (.gz too), search, follow every 5 s"
   ],
   "module.logs.limits": [
     "View only (no deletion or rotation settings)",
     "The LAC account must be in adm or systemd-journal to see all logs",
-    "Files in /var/log that are not in the journal are not shown"
+    "The Log files tab covers /var/log only and shows the end of a file (up to 5000 lines)"
   ],
   "privbanner.outdated_title": "The helper needs to be reinstalled",
   "privbanner.outdated_body": "The installed helper differs from this LAC version. New features fail with 'unknown action' until it is reinstalled. Run this again in a terminal on the server.",
@@ -1413,8 +1416,8 @@
   ],
   "module.audit.limits": [
     "Entries cannot be deleted or edited",
-    "The log files belong to the LAC account, so anyone with that account can alter them: this is not tamper-proof",
-    "No copy is sent to the system journal (to be revisited in Phase 8)",
+    "The log files belong to the LAC account, so anyone with that account can alter them; a summary copy is kept in the root-owned system journal (journalctl -t lac-audit) for cross-checking",
+    "The journal copy leaves out commands, parameters and messages (to protect secrets)",
     "Work done outside LAC (e.g. in a terminal) is not recorded"
   ],
   "tui.title": "Linux Administration Center TUI",
@@ -1955,7 +1958,7 @@
   "hosts.remote_banner": "Managing server {name}.",
   "hosts.remote_banner_note": "Reads and changes both apply to this server (node). Check the server name again in the confirmation dialog for risky actions. Audit log, command guide and job history are central data.",
   "hosts.home_title": "Servers",
-  "hosts.home_lead": "Pick a server to manage. Click a row to open that server's dashboard; the screens in the left menu then work on that server. Nodes are read-only at this stage.",
+  "hosts.home_lead": "Pick a server to manage. Click a row to open that server's dashboard; the screens in the left menu then work on that server. A node without the sudo rule is read-only.",
   "hosts.attention": "Needs attention",
   "hosts.services_ok": "No failed services",
   "hosts.helper_ok": "helper available",
